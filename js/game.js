@@ -154,6 +154,7 @@
       this.combo = 0;
       this.comboTimer = 0;
       this.nearMisses = 0;
+      this.damage = 0;
       this.topSpeed = 0;
       this.spinT = 0;
       this.spinDir = 1;
@@ -486,6 +487,7 @@
         time: this.raceTime,
         score: Math.round(this.score),
         nearMisses: this.nearMisses,
+        damage: this.damage,
         topSpeed: this.topSpeed / MAX_SPEED * 296,
         timeBonus,
         cleared: true,
@@ -502,6 +504,7 @@
         time: this.raceTime,
         score: Math.round(this.score),
         nearMisses: this.nearMisses,
+        damage: this.damage,
         topSpeed: this.topSpeed / MAX_SPEED * 296,
         timeBonus: 0,
         cleared: false,
@@ -530,6 +533,7 @@
         ['SCORE', fmtScore(r.score)],
         ['BEST SCORE', best ? fmtScore(best.bestScore || 0) : '—'],
         ['NEAR MISSES', String(r.nearMisses)],
+        ['DAMAGE', String(r.damage || 0) + ' pts'],
         ['TOP SPEED', Math.round(r.topSpeed) + ' km/h'],
       ];
       if (r.cleared) rows.splice(2, 0, ['TIME BONUS', '+' + fmtScore(r.timeBonus)]);
@@ -837,12 +841,13 @@
         for (let si = 0; si < segment.sprites.length; si++) {
           const sprite = segment.sprites[si];
           const meta = Road.SPRITE_META[sprite.key];
-          if (!meta || !meta.collide) continue;
+          if (!meta || (!meta.hard && meta.soft === undefined)) continue;
           const dz = U.ringDelta(segment.index * SEG, pz, trackLength);
           if (dz > -SEG * 1.2 && dz < SEG * 1.8) {
             const sw = meta.worldW / ROAD_WIDTH;
             if (U.overlap(this.playerX, PLAYER_W, sprite.offset, sw, 0.9)) {
-              this.hitScenery(sprite, meta);
+              if (meta.hard) this.hitTree(sprite);
+              else this.hitSoft(sprite, meta);
               return;
             }
           }
@@ -864,19 +869,31 @@
       this.popup('CRASH!', '#ff5a48', this.W / 2, this.H * 0.36, 40);
     },
 
-    hitScenery(sprite, meta) {
-      this.speed = MAX_SPEED * 0.12;
-      const dir = this.playerX >= sprite.offset ? 1 : -1;
-      const sw = meta.worldW / ROAD_WIDTH;
-      this.playerX = U.clamp(sprite.offset + dir * (PLAYER_W * 0.55 + sw * 0.55 + 0.12), -2.2, 2.2);
-      this.startSpin(-dir);
-      this.invulnT = 1.0;
+    /* solid obstacle: stop dead and reset to the middle of the track */
+    hitTree(sprite) {
+      this.speed = 0;
+      this.playerX = 0;
+      this.invulnT = 1.2;
       this._justHit = true;
       this.combo = 0;
-      global.AudioSys.crash(0.8);
-      this.shake(0.45, 12);
-      this.spawnDust(14);
+      global.AudioSys.crash(1);
+      this.shake(0.6, 18);
+      this.spawnDust(18);
       this.popup('CRASH!', '#ff5a48', this.W / 2, this.H * 0.36, 40);
+    },
+
+    /* light clutter: damage points, deducted from the race clock */
+    hitSoft(sprite, meta) {
+      const pts = meta.soft;
+      this.damage += pts;
+      this.timeLeft -= pts;
+      this.invulnT = 0.5;
+      this._justHit = true;
+      this.combo = 0;
+      global.AudioSys.crash(0.25);
+      this.shake(0.22, 8);
+      this.spawnDust(8);
+      this.popup('+' + pts + ' DMG  −' + pts + 's', '#ffb14e', this.W / 2, this.H * 0.4, 30);
     },
 
     startSpin(dir) {

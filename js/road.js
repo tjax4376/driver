@@ -14,26 +14,29 @@
   const CURVE = { NONE: 0, EASY: 2, MEDIUM: 4, HARD: 6 };
   const HILL = { NONE: 0, LOW: 20, MEDIUM: 40, HIGH: 60 };
 
-  /* World widths of scenery/vehicles (world units; road half-width = 2200) */
+  /* World widths of scenery/vehicles (world units; road half-width = 2200).
+     hard = solid obstacle: stops the car and resets it to track centre.
+     soft = light clutter: costs `soft` damage points, which are deducted
+     from the race clock. Objects with neither flag never collide. */
   const SPRITE_META = {
-    palm:        { worldW: 950,  collide: true },
-    palmTall:    { worldW: 1050, collide: true },
-    pine:        { worldW: 800,  collide: true },
-    bush:        { worldW: 620,  collide: false },
-    cactus:      { worldW: 640,  collide: true },
-    cactusSmall: { worldW: 420,  collide: true },
-    rock:        { worldW: 820,  collide: true },
-    rockSmall:   { worldW: 480,  collide: false },
-    streetlight: { worldW: 460,  collide: true },
-    neonsign:    { worldW: 900,  collide: true },
-    cone:        { worldW: 240,  collide: false },
-    chevronL:    { worldW: 430,  collide: false },
-    chevronR:    { worldW: 430,  collide: false },
-    billboard0:  { worldW: 1700, collide: true },
-    billboard1:  { worldW: 1700, collide: true },
-    billboard2:  { worldW: 1700, collide: true },
-    gantry:      { worldW: 6400, collide: false },
-    banner:      { worldW: 5800, collide: false },
+    palm:        { worldW: 950,  hard: true },
+    palmTall:    { worldW: 1050, hard: true },
+    pine:        { worldW: 800,  hard: true },
+    bush:        { worldW: 620,  soft: 4 },
+    cactus:      { worldW: 900,  hard: true },
+    cactusSmall: { worldW: 600,  soft: 6 },
+    rock:        { worldW: 1050, hard: true },
+    rockSmall:   { worldW: 560,  soft: 8 },
+    streetlight: { worldW: 460,  soft: 10 },
+    neonsign:    { worldW: 900,  hard: true },
+    cone:        { worldW: 300,  soft: 2 },
+    chevronL:    { worldW: 430 },
+    chevronR:    { worldW: 430 },
+    billboard0:  { worldW: 1700, hard: true },
+    billboard1:  { worldW: 1700, hard: true },
+    billboard2:  { worldW: 1700, hard: true },
+    gantry:      { worldW: 6400 },
+    banner:      { worldW: 5800 },
   };
 
   /* Traffic vehicle dims + lane offsets */
@@ -293,7 +296,7 @@
     if (def.theme.skyline) {
       let k = 0;
       for (let j = 10; j < n - 10; j += 12) {
-        segs[j].sprites.push({ key: 'streetlight', offset: (k % 2 ? 1 : -1) * 1.12, flip: k % 2 === 1 });
+        segs[j].sprites.push({ key: 'streetlight', offset: (k % 2 ? 1 : -1) * 1.35, flip: k % 2 === 1 });
         k++;
       }
     }
