@@ -1,0 +1,993 @@
+/* DRIVER — game.js
+   State machine, physics, traffic AI, collisions, scoring, HUD, input.
+   Boots on load; renders to #game canvas. */
+(function (global) {
+  'use strict';
+
+  const U = global.Util;
+  const Road = global.Road;
+
+  /* ------------------------------------------------------------ constants */
+  const SEG = Road.SEGMENT_LENGTH;
+  const ROAD_WIDTH = Road.ROAD_WIDTH;
+  const FOV = 100;
+  const CAMERA_HEIGHT = 1150;
+  const CAMERA_DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
+  const PLAYER_Z = CAMERA_HEIGHT * CAMERA_DEPTH;
+  const DRAW_DISTANCE = 240;
+  const FOG_DENSITY = 4.2;
+
+  const MAX_SPEED = SEG * 60;            /* 12000 u/s ≈ 296 km/h */
+  const ACCEL = MAX_SPEED / 3.6;
+  const BRAKE = -MAX_SPEED / 1.1;
+  const DECEL = -MAX_SPEED / 6;
+  const OFFROAD_DECEL = -MAX_SPEED / 1.6;
+  const OFFROAD_LIMIT = MAX_SPEED * 0.28;
+  const CENTRIFUGAL = 0.30;
+  const STEER_RATE = 2.4;
+
+  const PLAYER_W = Road.PLAYER_WORLD_W / ROAD_WIDTH;
+  const NEAR_MISS_DIST = 0.55;
+  const COMBO_WINDOW = 6;
+  const SPIN_TIME = 0.9;
+
+  const STATE = { TITLE: 0, COUNTDOWN: 1, RACING: 2, PAUSED: 3, FINISHED: 4, GAMEOVER: 5 };
+
+  const $ = (id) => document.getElementById(id);
+  const fmtScore = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+  /* --------------------------------------------------------------- store */
+  const Store = {
+    KEY: 'driver.v1',
+    _data: null,
+    load() {
+      if (this._data) return this._data;
+      try { this._data = JSON.parse(global.localStorage.getItem(this.KEY)) || {}; }
+      catch (e) { this._data = {}; }
+      if (!this._data.records) this._data.records = {};
+      if (!this._data.settings) this._data.settings = {};
+      return this._data;
+    },
+    save() { try { global.localStorage.setItem(this.KEY, JSON.stringify(this._data)); } catch (e) {} },
+    records() { return this.load().records; },
+    settings() { return this.load().settings; },
+    best(stageId) { return this.records()[stageId] || null; },
+    submit(stageId, res) {
+      const rec = this.records();
+      const cur = rec[stageId] || { bestScore: 0, bestTime: null, clears: 0 };
+      const out = { score: false, time: false };
+      if (res.score > (cur.bestScore || 0)) { cur.bestScore = res.score; out.score = true; }
+      if (res.cleared && (cur.bestTime === null || res.time < cur.bestTime)) { cur.bestTime = res.time; out.time = true; }
+      if (res.cleared) cur.clears = (cur.clears || 0) + 1;
+      rec[stageId] = cur;
+      this.save();
+      return out;
+    },
+  };
+
+  /* ---------------------------------------------------------------- game */
+  const Game = {
+    state: STATE.TITLE,
+    stageIdx: 0,
+    time: 0,
+    lastT: 0,
+    W: 0, H: 0, dpr: 1,
+
+    keys: { left: false, right: false, gas: false, brake: false },
+    touch: { left: false, right: false, gas: false, brake: false },
+    in: { left: false, right: false, gas: false, brake: false },
+    _prevPadStart: false,
+    _audioReady: false,
+
+    /* ------------------------------------------------------------- setup */
+    init() {
+      this.canvas = $('game');
+      this.ctx = this.canvas.getContext('2d', { alpha: false });
+
+      const settings = Store.settings();
+      global.AudioSys.musicOn = settings.music !== false;
+      global.AudioSys.muted = settings.muted === true;
+      this._syncToggleLabels();
+
+      this.resize();
+      global.addEventListener('resize', () => this.resize());
+
+      this.buildStageCards();
+      this.bindButtons();
+      this.bindKeys();
+      this.bindTouch();
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && this.state === STATE.RACING) this.pause(true);
+      });
+      global.addEventListener('blur', () => {
+        if (this.state === STATE.RACING) this.pause(true);
+      });
+
+      /* first-gesture audio unlock */
+      const unlock = () => {
+        if (this._audioReady) return;
+        this._audioReady = true;
+        global.AudioSys.init();
+        global.AudioSys.resume();
+        global.AudioSys.setStageMusic(this.theme && this.theme.music);
+      };
+      global.addEventListener('keydown', unlock);
+      global.addEventListener('pointerdown', unlock);
+
+      this.ensureTrack(this.stageIdx);
+      this.startRun(true); /* demo attract mode behind the title */
+      this.state = STATE.TITLE;
+      this.showScreen('title');
+
+      this.lastT = performance.now();
+      requestAnimationFrame((t) => this.frame(t));
+    },
+
+    resize() {
+      this.dpr = Math.min(global.devicePixelRatio || 1, 2);
+      this.W = global.innerWidth;
+      this.H = global.innerHeight;
+      this.canvas.width = Math.round(this.W * this.dpr);
+      this.canvas.height = Math.round(this.H * this.dpr);
+    },
+
+    ensureTrack(stageIdx) {
+      const def = Road.STAGES[stageIdx];
+      if (this.track && this.track.def.id === def.id) return;
+      this.stageIdx = stageIdx;
+      this.track = Road.buildStage(def);
+      this.theme = this.track.theme;
+      this.spriteSet = global.Sprites.buildTheme(this.theme);
+      global.AudioSys.setStageMusic(this.theme.music);
+    },
+
+    /* ------------------------------------------------------------- track */
+    startRun(demo) {
+      const def = this.track.def;
+      this.position = 0;
+      this.playerX = 0;
+      this.speed = 0;
+      this.cameraY = CAMERA_HEIGHT;
+      this.lap = 0;
+      this.timeLeft = def.timeStart;
+      this.raceTime = 0;
+      this.score = 0;
+      this.combo = 0;
+      this.comboTimer = 0;
+      this.nearMisses = 0;
+      this.topSpeed = 0;
+      this.spinT = 0;
+      this.spinDir = 1;
+      this.invulnT = 0;
+      this.shakeT = 0;
+      this.shakeMag = 0;
+      this.shakeDur = 1;
+      this.steerSmooth = 0;
+      this.checkpointsTaken = new Set();
+      this.particles = [];
+      this.texts = [];
+      this.bgOffset = 0;
+      this.lastPlayerSegIdx = -1;
+      this._justHit = false;
+      this.result = null;
+      this.newRecords = null;
+      this._resultsShown = false;
+      this.demo = !!demo;
+      this.spawnTraffic();
+      this.buildProgressMarks();
+    },
+
+    spawnTraffic() {
+      const def = this.track.def;
+      this.cars = [];
+      const types = ['sedan', 'sedan', 'sport', 'sport', 'van', 'truck'];
+      for (let i = 0; i < def.traffic.count; i++) {
+        this.cars.push({
+          z: U.randRange(0.04, 0.96) * this.track.trackLength,
+          offset: U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08),
+          speed: MAX_SPEED * U.randRange(def.traffic.speed[0], def.traffic.speed[1]),
+          type: U.randChoice(types),
+          colorIdx: U.randInt(0, global.Sprites.CAR_COLORS.length - 1),
+          wasAhead: true,
+        });
+      }
+    },
+
+    buildProgressMarks() {
+      const marks = $('progress-marks');
+      marks.innerHTML = '';
+      this.track.checkpoints.forEach((idx, i) => {
+        const m = document.createElement('span');
+        m.className = 'p-mark';
+        m.id = 'pmark-' + i;
+        m.style.left = (idx / this.track.segmentCount * 100) + '%';
+        marks.appendChild(m);
+      });
+    },
+
+    playerZ() { return (this.position + PLAYER_Z) % this.track.trackLength; },
+
+    /* --------------------------------------------------------- UI wiring */
+    buildStageCards() {
+      const wrap = $('stage-select');
+      wrap.innerHTML = '';
+      Road.STAGES.forEach((st, i) => {
+        const card = document.createElement('button');
+        card.className = 'stage-card';
+        card.type = 'button';
+        card.dataset.idx = String(i);
+        const stars = '★'.repeat(st.difficulty) + '☆'.repeat(3 - st.difficulty);
+        card.innerHTML =
+          '<span class="swatch" style="background:linear-gradient(135deg,' + st.theme.sky[1] + ',' + st.theme.accent + ')"></span>' +
+          '<span class="stage-name">' + st.name + '</span>' +
+          '<span class="stage-sub">' + st.sub + '</span>' +
+          '<span class="stage-diff">' + stars + '</span>' +
+          '<span class="stage-record" id="record-' + st.id + '"></span>';
+        card.addEventListener('click', () => {
+          global.AudioSys.click();
+          this.selectStage(i);
+        });
+        wrap.appendChild(card);
+      });
+      this.selectStage(0);
+      this.refreshRecords();
+    },
+
+    refreshRecords() {
+      Road.STAGES.forEach((st) => {
+        const elRec = $('record-' + st.id);
+        if (!elRec) return;
+        const b = Store.best(st.id);
+        elRec.textContent = (b && (b.bestScore > 0 || b.bestTime !== null))
+          ? 'BEST ' + fmtScore(b.bestScore || 0) + (b.bestTime !== null ? ' · ' + U.formatTime(b.bestTime) : '')
+          : 'NO RECORD YET';
+      });
+    },
+
+    selectStage(i) {
+      this.stageIdx = i;
+      document.querySelectorAll('.stage-card').forEach((c) => {
+        c.classList.toggle('selected', Number(c.dataset.idx) === i);
+      });
+    },
+
+    bindButtons() {
+      $('btn-start').addEventListener('click', () => { global.AudioSys.click(); this.startFromTitle(); });
+      $('btn-resume').addEventListener('click', () => { global.AudioSys.click(); this.pause(false); });
+      $('btn-restart-p').addEventListener('click', () => { global.AudioSys.click(); this.restart(); });
+      $('btn-quit-p').addEventListener('click', () => { global.AudioSys.click(); this.toTitle(); });
+      $('btn-next').addEventListener('click', () => { global.AudioSys.click(); this.ensureTrack(this.stageIdx + 1); this.startRun(false); this.beginCountdown(); });
+      $('btn-retry').addEventListener('click', () => { global.AudioSys.click(); this.restart(); });
+      $('btn-quit').addEventListener('click', () => { global.AudioSys.click(); this.toTitle(); });
+      $('btn-music').addEventListener('click', () => this.toggleMusic());
+      $('btn-sound').addEventListener('click', () => this.toggleMute());
+    },
+
+    bindKeys() {
+      global.addEventListener('keydown', (e) => this.onKey(e, true));
+      global.addEventListener('keyup', (e) => this.onKey(e, false));
+    },
+
+    onKey(e, down) {
+      const k = e.key;
+      let used = true;
+      switch (k) {
+        case 'ArrowLeft': case 'a': case 'A': this.keys.left = down; break;
+        case 'ArrowRight': case 'd': case 'D': this.keys.right = down; break;
+        case 'ArrowUp': case 'w': case 'W': this.keys.gas = down; break;
+        case 'ArrowDown': case 's': case 'S': this.keys.brake = down; break;
+        case 'Enter': case ' ':
+          if (down) this.confirm();
+          break;
+        case 'p': case 'P': case 'Escape':
+          if (down) {
+            if (this.state === STATE.RACING) this.pause(true);
+            else if (this.state === STATE.PAUSED) this.pause(false);
+          }
+          break;
+        case 'm': case 'M':
+          if (down) this.toggleMute();
+          break;
+        case 'r': case 'R':
+          if (down && this.state !== STATE.TITLE) this.restart();
+          break;
+        case '1': case '2': case '3':
+          if (down && this.state === STATE.TITLE) this.selectStage(Number(k) - 1);
+          break;
+        default: used = false;
+      }
+      if (used && (k === ' ' || k.indexOf('Arrow') === 0)) e.preventDefault();
+    },
+
+    confirm() {
+      switch (this.state) {
+        case STATE.TITLE: this.startFromTitle(); break;
+        case STATE.PAUSED: this.pause(false); break;
+        case STATE.FINISHED:
+          if (this._resultsShown) {
+            if (this.stageIdx < Road.STAGES.length - 1) {
+              this.ensureTrack(this.stageIdx + 1);
+              this.startRun(false);
+              this.beginCountdown();
+            } else this.toTitle();
+          }
+          break;
+        case STATE.GAMEOVER:
+          if (this._resultsShown) this.restart();
+          break;
+      }
+    },
+
+    bindTouch() {
+      const isTouch = ('ontouchstart' in global) || navigator.maxTouchPoints > 0;
+      if (!isTouch) return;
+      document.body.classList.add('touch-device');
+      const bind = (id, prop) => {
+        const elBtn = $(id);
+        const on = (e) => { e.preventDefault(); this.touch[prop] = true; elBtn.classList.add('active'); };
+        const off = (e) => { e.preventDefault(); this.touch[prop] = false; elBtn.classList.remove('active'); };
+        elBtn.addEventListener('pointerdown', on);
+        elBtn.addEventListener('pointerup', off);
+        elBtn.addEventListener('pointercancel', off);
+        elBtn.addEventListener('pointerleave', off);
+        elBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+      };
+      bind('t-left', 'left');
+      bind('t-right', 'right');
+      bind('t-gas', 'gas');
+      bind('t-brake', 'brake');
+    },
+
+    toggleMusic() {
+      const on = !(global.AudioSys.musicOn);
+      global.AudioSys.setMusic(on);
+      Store.load().settings.music = on;
+      Store.save();
+      this._syncToggleLabels();
+      global.AudioSys.click();
+    },
+
+    toggleMute() {
+      const m = !(global.AudioSys.muted);
+      global.AudioSys.setMuted(m);
+      Store.load().settings.muted = m;
+      Store.save();
+      this._syncToggleLabels();
+    },
+
+    _syncToggleLabels() {
+      const bm = $('btn-music'), bs = $('btn-sound');
+      if (bm) bm.textContent = 'MUSIC: ' + (global.AudioSys.musicOn ? 'ON' : 'OFF');
+      if (bs) bs.textContent = 'SOUND: ' + (global.AudioSys.muted ? 'OFF' : 'ON');
+    },
+
+    showScreen(name) {
+      ['title', 'count', 'pause', 'results'].forEach((s) => {
+        $('screen-' + s).classList.toggle('hidden', s !== name);
+      });
+    },
+
+    /* -------------------------------------------------------- state flow */
+    startFromTitle() {
+      this.ensureTrack(this.stageIdx);
+      this.startRun(false);
+      this.beginCountdown();
+    },
+
+    beginCountdown() {
+      this.state = STATE.COUNTDOWN;
+      this.cdT = 3.4;
+      this._lastCd = 4;
+      this.showScreen('count');
+      global.AudioSys.duckMusic(false);
+    },
+
+    restart() {
+      this.startRun(false);
+      this.beginCountdown();
+    },
+
+    toTitle() {
+      this.state = STATE.TITLE;
+      this.startRun(true);
+      this.showScreen('title');
+      this.refreshRecords();
+      global.AudioSys.duckMusic(false);
+    },
+
+    pause(on) {
+      if (on && this.state === STATE.RACING) {
+        this.state = STATE.PAUSED;
+        this.showScreen('pause');
+        global.AudioSys.duckMusic(true);
+      } else if (!on && this.state === STATE.PAUSED) {
+        this.state = STATE.RACING;
+        this.showScreen(null);
+        global.AudioSys.duckMusic(false);
+      }
+    },
+
+    finishRun() {
+      this.state = STATE.FINISHED;
+      this._finishDelay = 1.1;
+      const timeBonus = Math.round(this.timeLeft * 100);
+      this.score += 5000 + timeBonus;
+      this.result = {
+        time: this.raceTime,
+        score: Math.round(this.score),
+        nearMisses: this.nearMisses,
+        topSpeed: this.topSpeed / MAX_SPEED * 296,
+        timeBonus,
+        cleared: true,
+      };
+      this.newRecords = Store.submit(this.track.def.id, this.result);
+      global.AudioSys.finish();
+      global.AudioSys.duckMusic(true);
+    },
+
+    gameOver() {
+      this.state = STATE.GAMEOVER;
+      this._overDelay = 0.9;
+      this.result = {
+        time: this.raceTime,
+        score: Math.round(this.score),
+        nearMisses: this.nearMisses,
+        topSpeed: this.topSpeed / MAX_SPEED * 296,
+        timeBonus: 0,
+        cleared: false,
+      };
+      this.newRecords = Store.submit(this.track.def.id, this.result);
+      global.AudioSys.gameover();
+      global.AudioSys.duckMusic(true);
+    },
+
+    showResults() {
+      this._resultsShown = true;
+      const r = this.result;
+      $('result-title').textContent = r.cleared ? 'STAGE CLEAR!' : 'TIME UP';
+      $('result-title').classList.toggle('fail', !r.cleared);
+      const badge = $('result-badge');
+      const recs = [];
+      if (this.newRecords && this.newRecords.score) recs.push('NEW SCORE RECORD');
+      if (this.newRecords && this.newRecords.time) recs.push('NEW LAP RECORD');
+      badge.textContent = recs.join(' · ');
+      badge.classList.toggle('hidden', recs.length === 0);
+
+      const best = Store.best(this.track.def.id);
+      const rows = [
+        ['TIME', U.formatTime(r.time)],
+        ['BEST TIME', best && best.bestTime !== null ? U.formatTime(best.bestTime) : '—'],
+        ['SCORE', fmtScore(r.score)],
+        ['BEST SCORE', best ? fmtScore(best.bestScore || 0) : '—'],
+        ['NEAR MISSES', String(r.nearMisses)],
+        ['TOP SPEED', Math.round(r.topSpeed) + ' km/h'],
+      ];
+      if (r.cleared) rows.splice(2, 0, ['TIME BONUS', '+' + fmtScore(r.timeBonus)]);
+      $('result-stats').innerHTML = rows.map((row) =>
+        '<div class="stat-row"><span>' + row[0] + '</span><b>' + row[1] + '</b></div>').join('');
+
+      $('btn-next').classList.toggle('hidden', !(r.cleared && this.stageIdx < Road.STAGES.length - 1));
+      this.showScreen('results');
+    },
+
+    /* -------------------------------------------------------------- input */
+    pollInput() {
+      const gp = this._gamepadState();
+      this.in.left = this.keys.left || this.touch.left || gp.left;
+      this.in.right = this.keys.right || this.touch.right || gp.right;
+      this.in.gas = this.keys.gas || this.touch.gas || gp.gas;
+      this.in.brake = this.keys.brake || this.touch.brake || gp.brake;
+      if (gp.start && !this._prevPadStart) {
+        if (this.state === STATE.TITLE) this.startFromTitle();
+        else if (this.state === STATE.RACING) this.pause(true);
+        else if (this.state === STATE.PAUSED) this.pause(false);
+        else this.confirm();
+      }
+      this._prevPadStart = gp.start;
+    },
+
+    _gamepadState() {
+      const s = { left: false, right: false, gas: false, brake: false, start: false };
+      const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
+      for (let i = 0; i < pads.length; i++) {
+        const gp = pads[i];
+        if (!gp || !gp.connected) continue;
+        const ax = gp.axes[0] || 0;
+        if (ax < -0.2) s.left = true;
+        if (ax > 0.2) s.right = true;
+        const b = gp.buttons;
+        if ((b[0] && b[0].pressed) || (b[7] && b[7].value > 0.25)) s.gas = true;
+        if ((b[2] && b[2].pressed) || (b[6] && b[6].value > 0.25)) s.brake = true;
+        if (b[9] && b[9].pressed) s.start = true;
+      }
+      return s;
+    },
+
+    /* ------------------------------------------------------------- update */
+    frame(now) {
+      requestAnimationFrame((t) => this.frame(t));
+      let dt = (now - this.lastT) / 1000;
+      this.lastT = now;
+      if (!(dt > 0)) dt = 0.0001;
+      if (dt > 0.05) dt = 0.05;
+      this.time += dt;
+      this.pollInput();
+      this.update(dt);
+      this.render();
+      this.syncHud();
+    },
+
+    update(dt) {
+      switch (this.state) {
+        case STATE.TITLE: this.updateDemo(dt); break;
+        case STATE.COUNTDOWN: this.updateCountdown(dt); break;
+        case STATE.RACING: this.updateRacing(dt); break;
+        case STATE.PAUSED:
+          global.AudioSys.setEngine(0, 0, 0, false, false);
+          break;
+        case STATE.FINISHED: case STATE.GAMEOVER: this.updateCoast(dt); break;
+      }
+      this.updateFx(dt);
+    },
+
+    updateCameraY() {
+      const camSeg = Road.findSegment(this.track.segments, this.position);
+      const pct = (this.position % SEG) / SEG;
+      this.cameraY = U.lerp(camSeg.p1.world.y, camSeg.p2.world.y, pct) + CAMERA_HEIGHT;
+    },
+
+    updateDemo(dt) {
+      this.position = U.increase(this.position, MAX_SPEED * 0.42 * dt, this.track.trackLength);
+      this.playerX = Math.sin(this.time * 0.4) * 0.22;
+      const seg = Road.findSegment(this.track.segments, this.playerZ());
+      this.bgOffset += seg.curve * 0.42 * dt * 60;
+      this.updateCameraY();
+      this.updateTraffic(dt);
+      global.AudioSys.setEngine(0.1, 0, 0.3, false, false);
+    },
+
+    updateCountdown(dt) {
+      this.cdT -= dt;
+      const n = Math.ceil(this.cdT);
+      if (n !== this._lastCd && n >= 0) {
+        this._lastCd = n;
+        const elNum = $('count-num');
+        elNum.textContent = n > 0 ? String(n) : 'GO!';
+        elNum.classList.toggle('go', n === 0);
+        elNum.classList.remove('pop');
+        void elNum.offsetWidth; /* restart CSS animation */
+        elNum.classList.add('pop');
+        global.AudioSys.beep(n === 0);
+      }
+      const seg = Road.findSegment(this.track.segments, this.playerZ());
+      this.updateCameraY();
+      this.updateTraffic(dt);
+      const rev = this.in.gas ? 0.55 + 0.3 * Math.sin(this.time * 28) : 0.08;
+      global.AudioSys.setEngine(rev, this.in.gas ? 1 : 0, 0, false, true);
+      if (this.cdT <= 0) {
+        this.state = STATE.RACING;
+        this.showScreen(null);
+        this.popup('GO!', '#7dff8a', this.W / 2, this.H * 0.4, 54);
+      }
+    },
+
+    updateRacing(dt) {
+      const trackLength = this.track.trackLength;
+      const seg = Road.findSegment(this.track.segments, this.playerZ());
+      const speedPct = this.speed / MAX_SPEED;
+      const offroad = Math.abs(this.playerX) > 1;
+
+      if (this.spinT > 0) this.spinT -= dt;
+      this._justHit = false;
+
+      /* longitudinal */
+      if (this.spinT <= 0) {
+        if (this.in.gas) this.speed += ACCEL * dt;
+        else if (this.in.brake) this.speed += BRAKE * dt;
+        else this.speed += DECEL * dt;
+      } else {
+        this.speed += DECEL * 2.5 * dt;
+      }
+      if (offroad && this.speed > OFFROAD_LIMIT) this.speed += OFFROAD_DECEL * dt;
+      this.speed = U.clamp(this.speed, 0, MAX_SPEED);
+
+      /* lateral */
+      if (this.spinT <= 0) {
+        const steer = (this.in.right ? 1 : 0) - (this.in.left ? 1 : 0);
+        const dx = dt * STEER_RATE * speedPct;
+        this.playerX += steer * dx;
+        this.playerX -= dx * speedPct * seg.curve * CENTRIFUGAL;
+        this.steerSmooth = U.lerp(this.steerSmooth, steer, Math.min(1, dt * 9));
+      } else {
+        this.steerSmooth = U.lerp(this.steerSmooth, 0, Math.min(1, dt * 4));
+      }
+      this.playerX = U.clamp(this.playerX, -2.2, 2.2);
+
+      /* move */
+      let newPos = this.position + this.speed * dt;
+      let wrapped = false;
+      if (newPos >= trackLength) { newPos -= trackLength; wrapped = true; }
+      this.position = newPos;
+      this.bgOffset += seg.curve * speedPct * dt * 60;
+      this.updateCameraY();
+
+      /* checkpoints */
+      this.checkCheckpoints();
+
+      /* lap / finish */
+      if (wrapped) {
+        this.lap++;
+        if (this.lap >= 1) { this.finishRun(); return; }
+      }
+
+      /* timer */
+      this.timeLeft -= dt;
+      this.raceTime += dt;
+      if (this.timeLeft <= 0) {
+        this.timeLeft = 0;
+        this.gameOver();
+        return;
+      }
+
+      /* world */
+      this.updateTraffic(dt);
+      this.checkCollisions();
+      this.checkNearMisses();
+
+      /* scoring */
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+      const mult = 1 + Math.min(this.combo, 8) * 0.25;
+      this.score += speedPct * dt * 100 * mult;
+      if (this.speed > this.topSpeed) this.topSpeed = this.speed;
+
+      /* fx + audio */
+      if (offroad && this.speed > MAX_SPEED * 0.08 && Math.random() < dt * 45) this.spawnDust();
+      if (this.shakeT > 0) this.shakeT -= dt;
+      if (this.invulnT > 0) this.invulnT -= dt;
+      global.AudioSys.setEngine(speedPct, this.in.gas ? 1 : 0, speedPct, offroad, true);
+    },
+
+    updateCoast(dt) {
+      /* car rolls to a stop behind the results overlay */
+      this.speed = Math.max(0, this.speed + DECEL * 3 * dt);
+      this.position = U.increase(this.position, this.speed * dt, this.track.trackLength);
+      this.updateCameraY();
+      this.updateTraffic(dt);
+      if (this.shakeT > 0) this.shakeT -= dt;
+      global.AudioSys.setEngine(this.speed / MAX_SPEED, 0, this.speed / MAX_SPEED, false, this.speed > 100);
+
+      const delayKey = this.state === STATE.FINISHED ? '_finishDelay' : '_overDelay';
+      if (this[delayKey] > 0) {
+        this[delayKey] -= dt;
+        if (this[delayKey] <= 0 && !this._resultsShown) this.showResults();
+      }
+    },
+
+    checkCheckpoints() {
+      const n = this.track.segmentCount;
+      const trackLength = this.track.trackLength;
+      const newIdx = Math.floor((this.playerZ() % trackLength) / SEG) % n;
+      if (this.lastPlayerSegIdx >= 0 && this.lastPlayerSegIdx !== newIdx) {
+        let idx = (this.lastPlayerSegIdx + 1) % n;
+        let guard = 0;
+        while (idx !== newIdx && guard++ <= n) {
+          this.hitSegment(idx);
+          idx = (idx + 1) % n;
+        }
+        this.hitSegment(newIdx);
+      }
+      this.lastPlayerSegIdx = newIdx;
+    },
+
+    hitSegment(idx) {
+      const segment = this.track.segments[idx];
+      if (segment.checkpoint < 0 || this.checkpointsTaken.has(idx)) return;
+      this.checkpointsTaken.add(idx);
+      this.timeLeft += this.track.def.timeBonus;
+      this.score += 1000;
+      global.AudioSys.checkpoint();
+      this.popup('CHECKPOINT  +' + this.track.def.timeBonus + 's', this.theme.accent, this.W / 2, this.H * 0.30, 34);
+      const mark = $('pmark-' + segment.checkpoint);
+      if (mark) mark.classList.add('taken');
+    },
+
+    updateTraffic(dt) {
+      const trackLength = this.track.trackLength;
+      const n = this.track.segmentCount;
+      const carsBySeg = this._carsBySeg || (this._carsBySeg = new Map());
+      carsBySeg.clear();
+      const pz = this.playerZ();
+      for (let i = 0; i < this.cars.length; i++) {
+        const car = this.cars[i];
+        car.z = U.increase(car.z, car.speed * dt, trackLength);
+        const dz = U.ringDelta(car.z, pz, trackLength);
+        if (dz > (DRAW_DISTANCE + 80) * SEG) {
+          car.z = U.increase(pz - U.randRange(15, 50) * SEG, 0, trackLength);
+          car.offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
+          car.wasAhead = false;
+        } else if (dz < -60 * SEG) {
+          car.z = U.increase(pz + U.randRange(120, 260) * SEG, 0, trackLength);
+          car.offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
+          car.wasAhead = true;
+        }
+        const idx = Math.floor(car.z / SEG) % n;
+        let arr = carsBySeg.get(idx);
+        if (!arr) { arr = []; carsBySeg.set(idx, arr); }
+        arr.push(car);
+      }
+      this.carsBySeg = carsBySeg;
+    },
+
+    checkCollisions() {
+      if (this.invulnT > 0 || this.spinT > 0) return;
+      const trackLength = this.track.trackLength;
+      const n = this.track.segmentCount;
+      const pz = this.playerZ();
+      const idx = Math.floor((pz % trackLength) / SEG) % n;
+
+      /* traffic */
+      for (let k = 0; k <= 3; k++) {
+        const arr = this._carsBySeg.get((idx + k) % n);
+        if (!arr) continue;
+        for (let ci = 0; ci < arr.length; ci++) {
+          const car = arr[ci];
+          const dz = U.ringDelta(car.z, pz, trackLength);
+          if (dz > -SEG * 0.8 && dz < SEG * 2.2) {
+            const carW = Road.CAR_META[car.type].worldW / ROAD_WIDTH;
+            if (U.overlap(this.playerX, PLAYER_W, car.offset, carW, 0.82)) {
+              this.hitCar(car);
+              return;
+            }
+          }
+        }
+      }
+
+      /* scenery */
+      for (let k = 0; k <= 2; k++) {
+        const segment = this.track.segments[(idx + k) % n];
+        for (let si = 0; si < segment.sprites.length; si++) {
+          const sprite = segment.sprites[si];
+          const meta = Road.SPRITE_META[sprite.key];
+          if (!meta || !meta.collide) continue;
+          const dz = U.ringDelta(segment.index * SEG, pz, trackLength);
+          if (dz > -SEG * 1.2 && dz < SEG * 1.8) {
+            const sw = meta.worldW / ROAD_WIDTH;
+            if (U.overlap(this.playerX, PLAYER_W, sprite.offset, sw, 0.9)) {
+              this.hitScenery(sprite, meta);
+              return;
+            }
+          }
+        }
+      }
+    },
+
+    hitCar(car) {
+      this.speed *= 0.22;
+      const dir = this.playerX >= car.offset ? 1 : -1;
+      this.playerX = U.clamp(this.playerX + dir * 0.22, -2.2, 2.2);
+      this.startSpin(-dir);
+      this.invulnT = 1.0;
+      this._justHit = true;
+      this.combo = 0;
+      global.AudioSys.crash(1);
+      this.shake(0.5, 15);
+      this.spawnSparks(dir);
+      this.popup('CRASH!', '#ff5a48', this.W / 2, this.H * 0.36, 40);
+    },
+
+    hitScenery(sprite, meta) {
+      this.speed = MAX_SPEED * 0.12;
+      const dir = this.playerX >= sprite.offset ? 1 : -1;
+      const sw = meta.worldW / ROAD_WIDTH;
+      this.playerX = U.clamp(sprite.offset + dir * (PLAYER_W * 0.55 + sw * 0.55 + 0.12), -2.2, 2.2);
+      this.startSpin(-dir);
+      this.invulnT = 1.0;
+      this._justHit = true;
+      this.combo = 0;
+      global.AudioSys.crash(0.8);
+      this.shake(0.45, 12);
+      this.spawnDust(14);
+      this.popup('CRASH!', '#ff5a48', this.W / 2, this.H * 0.36, 40);
+    },
+
+    startSpin(dir) {
+      this.spinT = SPIN_TIME;
+      this.spinDir = dir;
+    },
+
+    checkNearMisses() {
+      if (this._justHit) return;
+      const trackLength = this.track.trackLength;
+      const pz = this.playerZ();
+      for (let i = 0; i < this.cars.length; i++) {
+        const car = this.cars[i];
+        const dz = U.ringDelta(car.z, pz, trackLength);
+        const ahead = dz > 0;
+        if (car.wasAhead && !ahead && Math.abs(dz) < SEG * 4) {
+          const lat = Math.abs(this.playerX - car.offset);
+          const carW = Road.CAR_META[car.type].worldW / ROAD_WIDTH;
+          const hitDist = (PLAYER_W + carW) * 0.41;
+          if (lat > hitDist && lat < NEAR_MISS_DIST + carW * 0.5) this.nearMiss();
+        }
+        car.wasAhead = ahead;
+      }
+    },
+
+    nearMiss() {
+      this.combo = Math.min(this.combo + 1, 12);
+      this.comboTimer = COMBO_WINDOW;
+      this.nearMisses++;
+      const mult = 1 + Math.min(this.combo, 8) * 0.25;
+      const pts = Math.round(250 * mult);
+      this.score += pts;
+      global.AudioSys.nearMiss();
+      this.popup('NEAR MISS +' + pts + (this.combo > 1 ? '  ×' + this.combo : ''),
+        '#35e0c0', this.W / 2 + U.randRange(-80, 80), this.H * 0.42, 26);
+    },
+
+    /* ---------------------------------------------------------------- fx */
+    shake(t, mag) {
+      this.shakeT = Math.max(this.shakeT, t);
+      this.shakeDur = Math.max(this.shakeT, 0.001);
+      this.shakeMag = mag;
+    },
+
+    popup(text, color, x, y, size) {
+      this.texts.push({
+        text, color,
+        x: x === undefined ? this.W / 2 : x,
+        y: y === undefined ? this.H * 0.33 : y,
+        vy: -55, life: 1.5, size: size || 26,
+      });
+    },
+
+    spawnDust(count) {
+      const n = count || 2;
+      const dirt = this.theme.id === 'city' ? '#8a8fa3' : '#b09a6a';
+      for (let i = 0; i < n; i++) {
+        this.particles.push({
+          kind: 'dot', color: dirt,
+          x: this.W / 2 + U.randRange(-1, 1) * this.W * 0.09,
+          y: this.H - this.H * 0.05 + U.randRange(-6, 6),
+          vx: U.randRange(-90, 90), vy: U.randRange(120, 320),
+          g: 60, life: U.randRange(0.3, 0.55), maxLife: 0.55,
+          size: U.randRange(2.5, 6),
+        });
+      }
+    },
+
+    spawnSparks(dir) {
+      for (let i = 0; i < 16; i++) {
+        this.particles.push({
+          kind: 'spark', color: i % 2 ? '#ffcf3f' : '#ff8a3d',
+          x: this.W / 2 + dir * this.W * 0.08,
+          y: this.H * 0.82,
+          vx: U.randRange(-420, 420) - dir * 160, vy: U.randRange(-520, 60),
+          g: 980, life: U.randRange(0.25, 0.5), maxLife: 0.5,
+          size: U.randRange(1.5, 3),
+        });
+      }
+    },
+
+    updateFx(dt) {
+      let w = 0;
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        p.life -= dt;
+        if (p.life <= 0) continue;
+        p.vy += (p.g || 0) * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        this.particles[w++] = p;
+      }
+      this.particles.length = w;
+
+      w = 0;
+      for (let i = 0; i < this.texts.length; i++) {
+        const t = this.texts[i];
+        t.life -= dt;
+        if (t.life <= 0) continue;
+        t.y += t.vy * dt;
+        this.texts[w++] = t;
+      }
+      this.texts.length = w;
+    },
+
+    /* ------------------------------------------------------------- render */
+    render() {
+      const ctx = this.ctx, W = this.W, H = this.H;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+      let ox = 0, oy = 0;
+      if (this.shakeT > 0) {
+        const k = this.shakeMag * (this.shakeT / this.shakeDur);
+        ox = U.randRange(-k, k);
+        oy = U.randRange(-k, k);
+      }
+
+      ctx.save();
+      ctx.translate(ox, oy);
+
+      Render.background(ctx, W, H, this.theme, this.spriteSet.bg, this.bgOffset);
+      Render.road(ctx, W, H, {
+        segments: this.track.segments,
+        position: this.position,
+        playerX: this.playerX,
+        cameraY: this.cameraY,
+        cameraDepth: CAMERA_DEPTH,
+        trackLength: this.track.trackLength,
+        theme: this.theme,
+        spriteSet: this.spriteSet,
+        carsBySeg: this._carsBySeg || new Map(),
+        drawDistance: DRAW_DISTANCE,
+        fogDensity: FOG_DENSITY,
+      });
+
+      const speedPct = this.speed / MAX_SPEED;
+      const spinP = this.spinT > 0 ? 1 - this.spinT / SPIN_TIME : 0;
+      const rot = this.spinT > 0 ? this.spinDir * Math.sin(spinP * Math.PI) * 0.65 : 0;
+      const offroad = Math.abs(this.playerX) > 1 && this.state === STATE.RACING;
+      const bounce = Math.sin(this.time * 26) * speedPct * 2.2 +
+        (offroad ? U.randRange(-2.5, 2.5) * speedPct : 0);
+      const braking = this.state === STATE.RACING && this.in.brake && this.speed > 100;
+      Render.player(ctx, W, H, {
+        canvas: global.Sprites.playerCanvas(braking),
+        lean: this.steerSmooth,
+        bounceY: bounce,
+        spin: rot,
+      });
+
+      Render.particles(ctx, this.particles);
+      Render.speedLines(ctx, W, H, speedPct > 0.72 ? (speedPct - 0.72) / 0.28 : 0, this.time);
+      Render.vignette(ctx, W, H);
+      Render.texts(ctx, this.texts);
+      ctx.restore();
+
+      if (this.state !== STATE.TITLE) {
+        const pad = document.body.classList.contains('touch-device') ? 96 : 0;
+        Render.gauge(ctx, W, H, speedPct, this.theme.accent, pad);
+      }
+    },
+
+    /* ------------------------------------------------------------- HUD */
+    syncHud() {
+      const racing = this.state !== STATE.TITLE;
+      $('hud').classList.toggle('hidden', !racing);
+      $('touch').classList.toggle('hidden', !(racing && document.body.classList.contains('touch-device') &&
+        (this.state === STATE.RACING || this.state === STATE.COUNTDOWN)));
+
+      if (!racing) return;
+
+      const timeVal = $('time-val');
+      timeVal.textContent = U.formatClock(this.timeLeft);
+      timeVal.classList.toggle('low', this.timeLeft < 10.5 && this.state === STATE.RACING);
+
+      $('score-val').textContent = fmtScore(Math.round(this.score));
+      $('hud-stage').textContent = this.track.def.name;
+
+      const chip = $('combo-chip');
+      if (this.combo > 1) {
+        chip.classList.remove('hidden');
+        chip.textContent = '×' + this.combo + ' COMBO';
+      } else {
+        chip.classList.add('hidden');
+      }
+
+      const pct = (this.position / this.track.trackLength) * 100;
+      $('progress-fill').style.width = pct + '%';
+      $('progress-car').style.left = pct + '%';
+    },
+  };
+
+  global.Game = Game;
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => Game.init());
+    } else {
+      Game.init();
+    }
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
