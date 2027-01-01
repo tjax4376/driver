@@ -173,8 +173,166 @@
       this.newRecords = null;
       this._resultsShown = false;
       this.demo = !!demo;
+      this.weeds = [];
+      this.peds = [];
+      this.splats = [];
+      this.wobbleT = 0;
+      this.weedCd = 0;
+      this.pedHits = 0;
+      this.view = this.view || 'cockpit';
       this.spawnTraffic();
+      this.spawnHazards();
       this.buildProgressMarks();
+    },
+
+    /* stage hazards: tumbleweeds roll on Coastline, pedestrians cross Canyon */
+    spawnHazards() {
+      const id = this.track.def.id;
+      const TL = this.track.trackLength;
+      if (id === 'coast') {
+        for (let i = 0; i < 7; i++) {
+          this.weeds.push({
+            z: U.randRange(0.08, 0.95) * TL,
+            worldW: 600,
+            amp: U.randRange(1.5, 2.2),
+            spd: U.randRange(0.5, 0.95),
+            phase: U.randRange(0, Math.PI * 2),
+            zSpeed: MAX_SPEED * 0.1,
+            rot: 0,
+            rotSpd: U.randRange(3, 7) * (Math.random() < 0.5 ? -1 : 1),
+            offset: 0,
+          });
+        }
+      } else if (id === 'canyon') {
+        for (let i = 0; i < 5; i++) {
+          this.peds.push(this._newPed(U.randRange(0.1, 0.9) * TL));
+        }
+      }
+    },
+
+    _newPed(z) {
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      return {
+        z: z, worldW: 420,
+        offset: -dir * 1.7, dir: dir,
+        spd: U.randRange(0.45, 0.7),
+        phase: 0, frame: 0,
+        colorIdx: U.randInt(0, 4),
+        hit: false, down: 0,
+      };
+    },
+
+    _recyclePed(ped, pz, TL) {
+      const np = this._newPed(U.increase(pz + U.randRange(250, 500) * SEG, 0, TL));
+      ped.z = np.z; ped.offset = np.offset; ped.dir = np.dir; ped.spd = np.spd;
+      ped.colorIdx = np.colorIdx; ped.hit = false; ped.down = 0;
+      ped.phase = 0; ped.frame = 0;
+    },
+
+    updateHazards(dt) {
+      const TL = this.track.trackLength;
+      const pz = this.playerZ();
+      for (let i = 0; i < this.weeds.length; i++) {
+        const weed = this.weeds[i];
+        weed.z = (weed.z + weed.zSpeed * dt) % TL;
+        weed.phase += weed.spd * dt;
+        weed.offset = Math.sin(weed.phase) * weed.amp;
+        weed.rot += weed.rotSpd * dt;
+        const ahead = U.ringDelta(weed.z, pz, TL);
+        if (ahead < -20 * SEG || ahead > 500 * SEG) {
+          weed.z = U.increase(pz + U.randRange(250, 480) * SEG, 0, TL);
+          weed.phase = U.randRange(0, Math.PI * 2);
+        }
+      }
+      for (let i = 0; i < this.peds.length; i++) {
+        const ped = this.peds[i];
+        if (ped.hit) {
+          ped.down -= dt;
+          if (ped.down <= 0) this._recyclePed(ped, pz, TL);
+          continue;
+        }
+        ped.offset += ped.dir * ped.spd * dt;
+        ped.phase += dt * 5;
+        ped.frame = Math.floor(ped.phase) % 2;
+        const ahead = U.ringDelta(ped.z, pz, TL);
+        if (ahead < -15 * SEG || ahead > 500 * SEG || Math.abs(ped.offset) > 1.75) {
+          this._recyclePed(ped, pz, TL);
+        }
+      }
+      if (this.wobbleT > 0) this.wobbleT -= dt;
+      if (this.weedCd > 0) this.weedCd -= dt;
+      for (let i = this.splats.length - 1; i >= 0; i--) {
+        this.splats[i].age += dt;
+        if (this.splats[i].age > this.splats[i].life) this.splats.splice(i, 1);
+      }
+    },
+
+    hitPed(ped) {
+      ped.hit = true;
+      ped.down = 1.1;
+      this.pedHits++;
+      this.speed *= 0.35;
+      this.invulnT = 0.8;
+      this._justHit = true;
+      this.combo = 0;
+      this.spawnSplat();
+      global.AudioSys.crash(1);
+      this.shake(0.55, 16);
+      this.spawnDust(10);
+      if (this.pedHits >= 3) {
+        this.popup('STRIKE 3/3', '#ff2d2d', this.W / 2, this.H * 0.36, 40);
+        this.restartAtCheckpoint();
+      } else {
+        this.popup('STRIKE ' + this.pedHits + '/3', '#ff2d2d', this.W / 2, this.H * 0.36, 36);
+      }
+    },
+
+    spawnSplat() {
+      const blobs = [];
+      const n = 7 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = i === 0 ? 0 : 12 + Math.random() * 62;
+        blobs.push({
+          dx: Math.cos(a) * d,
+          dy: Math.sin(a) * d * 0.8,
+          r: i === 0 ? 26 + Math.random() * 12 : 5 + Math.random() * 16,
+        });
+      }
+      const drips = [];
+      for (let i = 0; i < 3; i++) {
+        drips.push({
+          dx: U.randRange(-34, 34),
+          dy: 12 + Math.random() * 22,
+          len: 22 + Math.random() * 55,
+          w: 3 + Math.random() * 4,
+        });
+      }
+      this.splats.push({
+        x: this.W * U.randRange(0.3, 0.7),
+        y: this.H * U.randRange(0.3, 0.7),
+        scale: U.randRange(0.8, 1.5) * (Math.min(this.W, this.H) / 720),
+        blobs: blobs, drips: drips,
+        age: 0, life: 5,
+      });
+    },
+
+    /* third strike: rewind to the last checkpoint taken */
+    restartAtCheckpoint() {
+      let last = 0;
+      this.checkpointsTaken.forEach((idx) => { if (idx > last) last = idx; });
+      this.position = (last * SEG) % this.track.trackLength;
+      this.playerX = 0;
+      this.speed = 0;
+      this.spinT = 0;
+      this.invulnT = 1.5;
+      this.pedHits = 0;
+      this.splats.length = 0;
+      this.lastPlayerSegIdx = last;
+      const TL = this.track.trackLength;
+      const pz = this.playerZ();
+      for (let i = 0; i < this.peds.length; i++) this._recyclePed(this.peds[i], pz, TL);
+      this.popup('BACK TO CHECKPOINT', this.theme.accent, this.W / 2, this.H * 0.3, 34);
     },
 
     spawnTraffic() {
@@ -358,6 +516,13 @@
           break;
         case 'm': case 'M':
           if (down) this.toggleMute();
+          break;
+        case 'c': case 'C':
+          if (down && this.state !== STATE.PAUSED) {
+            this.view = this.view === 'cockpit' ? 'chase' : 'cockpit';
+            this.popup(this.view === 'cockpit' ? 'COCKPIT VIEW' : 'CHASE VIEW',
+              '#9fd8ff', this.W / 2, this.H * 0.26, 24);
+          }
           break;
         case 'r': case 'R':
           if (down && this.state !== STATE.TITLE) this.restart();
@@ -605,9 +770,12 @@
     },
 
     updateCameraY() {
-      const camSeg = Road.findSegment(this.track.segments, this.position);
-      const pct = (this.position % SEG) / SEG;
-      this.cameraY = U.lerp(camSeg.p1.world.y, camSeg.p2.world.y, pct) + CAMERA_HEIGHT;
+      const cockpit = this.view === 'cockpit';
+      const z = cockpit ? this.playerZ() : this.position;
+      const camSeg = Road.findSegment(this.track.segments, z);
+      const pct = (z % SEG) / SEG;
+      this.cameraY = U.lerp(camSeg.p1.world.y, camSeg.p2.world.y, pct) +
+        (cockpit ? CAMERA_HEIGHT * 0.55 : CAMERA_HEIGHT);
     },
 
     updateDemo(dt) {
@@ -617,6 +785,7 @@
       this.bgOffset += seg.curve * 0.42 * dt * 60;
       this.updateCameraY();
       this.updateTraffic(dt);
+      this.updateHazards(dt);
       global.AudioSys.setEngine(0.1, 0, 0.3, false, false);
     },
 
@@ -636,6 +805,7 @@
       const seg = Road.findSegment(this.track.segments, this.playerZ());
       this.updateCameraY();
       this.updateTraffic(dt);
+      this.updateHazards(dt);
       const rev = this.in.gas ? 0.55 + 0.3 * Math.sin(this.time * 28) : 0.08;
       global.AudioSys.setEngine(rev, this.in.gas ? 1 : 0, 0, false, true);
       if (this.cdT <= 0) {
@@ -715,6 +885,7 @@
 
       /* world */
       this.updateTraffic(dt);
+      this.updateHazards(dt);
       this.checkCollisions();
       this.checkNearMisses();
 
@@ -831,6 +1002,39 @@
               this.hitCar(car);
               return;
             }
+          }
+        }
+      }
+
+      /* tumbleweeds — distraction: minor slow + camera wobble */
+      for (let i = 0; i < this.weeds.length; i++) {
+        const weed = this.weeds[i];
+        const dz = U.ringDelta(weed.z, pz, trackLength);
+        if (dz > -SEG * 0.6 && dz < SEG * 1.2 && this.weedCd <= 0) {
+          const ww = weed.worldW / ROAD_WIDTH;
+          if (U.overlap(this.playerX, PLAYER_W * 0.8, weed.offset, ww, 0.8)) {
+            this.weedCd = 1.2;
+            this.speed *= 0.8;
+            this.wobbleT = 0.9;
+            this.combo = 0;
+            global.AudioSys.crash(0.2);
+            this.shake(0.25, 10);
+            this.spawnDust(6);
+            this.popup('TUMBLEWEED!', '#d8b06a', this.W / 2, this.H * 0.4, 26);
+          }
+        }
+      }
+
+      /* pedestrians — splat + strike counter */
+      for (let i = 0; i < this.peds.length; i++) {
+        const ped = this.peds[i];
+        if (ped.hit) continue;
+        const dz = U.ringDelta(ped.z, pz, trackLength);
+        if (dz > -SEG * 0.5 && dz < SEG * 1.0) {
+          const pw = ped.worldW / ROAD_WIDTH;
+          if (U.overlap(this.playerX, PLAYER_W, ped.offset, pw, 0.75)) {
+            this.hitPed(ped);
+            return;
           }
         }
       }
@@ -1011,13 +1215,30 @@
         oy = U.randRange(-k, k);
       }
 
+      const speedPct = this.speed / MAX_SPEED;
+      const spinP = this.spinT > 0 ? 1 - this.spinT / SPIN_TIME : 0;
+      const spinRot = this.spinT > 0 ? this.spinDir * Math.sin(spinP * Math.PI) * 0.65 : 0;
+      const offroad = Math.abs(this.playerX) > 1 && this.state === STATE.RACING;
+      const bounce = Math.sin(this.time * 26) * speedPct * 2.2 +
+        (offroad ? U.randRange(-2.5, 2.5) * speedPct : 0);
+      const braking = this.state === STATE.RACING && this.in.brake && this.speed > 100;
+      const cockpit = this.view === 'cockpit';
+      /* whole-view roll: car spin, plus tumbleweed wobble */
+      let roll = spinRot * (cockpit ? 0.55 : 1);
+      if (this.wobbleT > 0) roll += Math.sin(this.time * 22) * 0.05 * (this.wobbleT / 0.9);
+
       ctx.save();
       ctx.translate(ox, oy);
+      if (roll) {
+        ctx.translate(W / 2, H / 2);
+        ctx.rotate(roll);
+        ctx.translate(-W / 2, -H / 2);
+      }
 
       Render.background(ctx, W, H, this.theme, this.spriteSet.bg, this.bgOffset);
       Render.road(ctx, W, H, {
         segments: this.track.segments,
-        position: this.position,
+        position: cockpit ? this.playerZ() : this.position,
         playerX: this.playerX,
         cameraY: this.cameraY,
         cameraDepth: CAMERA_DEPTH,
@@ -1025,23 +1246,26 @@
         theme: this.theme,
         spriteSet: this.spriteSet,
         carsBySeg: this._carsBySeg || new Map(),
+        weedsBySeg: this._hazardsBySeg(this.weeds, '_weedSeg'),
+        pedsBySeg: this._hazardsBySeg(this.peds, '_pedSeg'),
         drawDistance: DRAW_DISTANCE,
         fogDensity: FOG_DENSITY,
       });
 
-      const speedPct = this.speed / MAX_SPEED;
-      const spinP = this.spinT > 0 ? 1 - this.spinT / SPIN_TIME : 0;
-      const rot = this.spinT > 0 ? this.spinDir * Math.sin(spinP * Math.PI) * 0.65 : 0;
-      const offroad = Math.abs(this.playerX) > 1 && this.state === STATE.RACING;
-      const bounce = Math.sin(this.time * 26) * speedPct * 2.2 +
-        (offroad ? U.randRange(-2.5, 2.5) * speedPct : 0);
-      const braking = this.state === STATE.RACING && this.in.brake && this.speed > 100;
-      Render.player(ctx, W, H, {
-        canvas: global.Sprites.playerCanvas(braking),
-        lean: this.steerSmooth,
-        bounceY: bounce,
-        spin: rot,
-      });
+      if (cockpit) {
+        Render.cockpit(ctx, W, H, {
+          steer: this.steerSmooth,
+          bounce: bounce * 0.5,
+          accent: this.theme.accent,
+        });
+      } else {
+        Render.player(ctx, W, H, {
+          canvas: global.Sprites.playerCanvas(braking),
+          lean: this.steerSmooth,
+          bounceY: bounce,
+          spin: spinRot,
+        });
+      }
 
       Render.particles(ctx, this.particles);
       Render.speedLines(ctx, W, H, speedPct > 0.72 ? (speedPct - 0.72) / 0.28 : 0, this.time);
@@ -1049,10 +1273,30 @@
       Render.texts(ctx, this.texts);
       ctx.restore();
 
+      /* ketchup on the windshield — above the cockpit, unaffected by roll */
+      Render.splats(ctx, this.splats, W, H);
+
       if (this.state !== STATE.TITLE) {
         const pad = document.body.classList.contains('touch-device') ? 96 : 0;
         Render.gauge(ctx, W, H, speedPct, this.theme.accent, pad);
       }
+    },
+
+    _hazardsBySeg(list, cacheKey) {
+      let map = this[cacheKey];
+      if (!map) map = this[cacheKey] = new Map();
+      map.clear();
+      if (!list || !list.length) return map;
+      const n = this.track.segmentCount;
+      const TL = this.track.trackLength;
+      for (let i = 0; i < list.length; i++) {
+        const h = list[i];
+        const idx = Math.floor((((h.z % TL) + TL) % TL) / SEG) % n;
+        let arr = map.get(idx);
+        if (!arr) { arr = []; map.set(idx, arr); }
+        arr.push(h);
+      }
+      return map;
     },
 
     /* ------------------------------------------------------------- HUD */

@@ -802,6 +802,89 @@
   /* ------------------------------------------------------------- facade */
   const themeCache = {};
 
+  /* ------------------------------------------------- hazards: weed + ped */
+  function weedCanvas() {
+    if (weedCanvas._cache) return weedCanvas._cache;
+    const c = makeCanvas(96, 96);
+    const g = c.getContext('2d');
+    g.translate(48, 48);
+    const grad = g.createRadialGradient(-8, -10, 4, 0, 0, 44);
+    grad.addColorStop(0, '#c9a06a');
+    grad.addColorStop(0.6, '#a67c48');
+    grad.addColorStop(1, '#6e4a26');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill();
+    /* tangled strands */
+    for (let i = 0; i < 16; i++) {
+      g.strokeStyle = i % 3 ? '#5d3d1e' : '#7a5427';
+      g.lineWidth = 2 + (i % 3);
+      g.globalAlpha = 0.55 + (i % 4) * 0.12;
+      const a0 = i * 2.39996; /* golden-angle spread */
+      const r0 = 10 + (i * 7.3) % 30;
+      g.beginPath();
+      g.arc(0, 0, r0, a0, a0 + 1.2 + (i % 5) * 0.5);
+      g.stroke();
+    }
+    /* protruding twigs */
+    g.globalAlpha = 1;
+    g.strokeStyle = '#4a2f16';
+    g.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      const a = i * 0.9 + 0.4;
+      g.beginPath();
+      g.moveTo(Math.cos(a) * 30, Math.sin(a) * 30);
+      g.lineTo(Math.cos(a + 0.35) * 46, Math.sin(a + 0.35) * 46);
+      g.stroke();
+    }
+    weedCanvas._cache = c;
+    return c;
+  }
+
+  const PED_SHIRTS = ['#e4572e', '#2e86ab', '#f2a541', '#7fb069', '#b56576'];
+  function pedCanvas(frame, colorIdx) {
+    const key = frame + ':' + colorIdx;
+    const cache = pedCanvas._cache || (pedCanvas._cache = {});
+    if (cache[key]) return cache[key];
+    const c = makeCanvas(56, 128);
+    const g = c.getContext('2d');
+    const shirt = PED_SHIRTS[colorIdx % PED_SHIRTS.length];
+    const skin = '#e8b48c', pants = '#2b3a55';
+    if (frame === 2) {
+      /* knocked down: sprawled flat, low on the canvas = on the ground */
+      g.fillStyle = shirt;
+      rr(g, 12, 96, 30, 16, 7); g.fill();
+      g.strokeStyle = pants; g.lineWidth = 8; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(40, 100); g.lineTo(52, 90); g.stroke();
+      g.beginPath(); g.moveTo(40, 106); g.lineTo(53, 110); g.stroke();
+      g.fillStyle = skin;
+      g.beginPath(); g.arc(11, 102, 9, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#3d2b1f';
+      g.beginPath(); g.arc(11, 99, 9, Math.PI, 0); g.fill();
+    } else {
+      const step = frame === 0 ? 1 : -1; /* legs apart / crossed */
+      g.strokeStyle = pants; g.lineWidth = 9; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(28, 78); g.lineTo(28 - 10 * step, 114); g.stroke();
+      g.beginPath(); g.moveTo(28, 78); g.lineTo(28 + 10 * step, 114); g.stroke();
+      g.fillStyle = '#191919';
+      g.fillRect(28 - 10 * step - 6, 111, 12, 7);
+      g.fillRect(28 + 10 * step - 6, 111, 12, 7);
+      /* torso */
+      g.fillStyle = shirt;
+      rr(g, 16, 40, 24, 42, 8); g.fill();
+      /* arms swing opposite the legs */
+      g.strokeStyle = shirt; g.lineWidth = 7; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(20, 46); g.lineTo(20 + 8 * step, 74); g.stroke();
+      g.beginPath(); g.moveTo(36, 46); g.lineTo(36 - 8 * step, 74); g.stroke();
+      /* head + hair */
+      g.fillStyle = skin;
+      g.beginPath(); g.arc(28, 28, 12, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#3d2b1f';
+      g.beginPath(); g.arc(28, 25, 12, Math.PI, 0); g.fill();
+    }
+    cache[key] = c;
+    return c;
+  }
+
   function buildTheme(theme) {
     if (themeCache[theme.id]) return themeCache[theme.id];
     const sprites = {
@@ -840,7 +923,7 @@
 
   const Sprites = {
     CAR_TYPES, CAR_COLORS,
-    carCanvas, playerCanvas, buildTheme,
+    carCanvas, playerCanvas, weedCanvas, pedCanvas, buildTheme,
   };
 
   global.Sprites = Sprites;

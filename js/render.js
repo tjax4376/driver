@@ -210,6 +210,44 @@
         }
       }
 
+      /* tumbleweeds roll on the road surface, spinning */
+      const weeds = o.weedsBySeg && o.weedsBySeg.get(index);
+      if (weeds) {
+        const canvas = global.Sprites.weedCanvas();
+        for (let wi = 0; wi < weeds.length; wi++) {
+          const weed = weeds[wi];
+          const percent = (((weed.z % SEG) + SEG) % SEG) / SEG;
+          const wScale = U.lerp(segment.p1.screen.scale, segment.p2.screen.scale, percent);
+          if (wScale <= 0) continue;
+          const wx = U.lerp(segment.p1.screen.x, segment.p2.screen.x, percent) +
+            wScale * weed.offset * ROAD_WIDTH * (W / 2);
+          const wy = U.lerp(segment.p1.screen.y, segment.p2.screen.y, percent);
+          const destW = weed.worldW * wScale * (W / 2);
+          if (destW < 1.5 || destW > H * 2) continue;
+          ctx.save();
+          ctx.translate(wx, wy - destW / 2);
+          ctx.rotate(weed.rot);
+          ctx.drawImage(canvas, -destW / 2, -destW / 2, destW, destW);
+          ctx.restore();
+        }
+      }
+
+      /* pedestrians mid-crossing (or downed after a strike) */
+      const peds = o.pedsBySeg && o.pedsBySeg.get(index);
+      if (peds) {
+        for (let pi = 0; pi < peds.length; pi++) {
+          const ped = peds[pi];
+          const canvas = global.Sprites.pedCanvas(ped.hit ? 2 : ped.frame, ped.colorIdx);
+          const percent = (((ped.z % SEG) + SEG) % SEG) / SEG;
+          const pScale = U.lerp(segment.p1.screen.scale, segment.p2.screen.scale, percent);
+          if (pScale <= 0) continue;
+          const px = U.lerp(segment.p1.screen.x, segment.p2.screen.x, percent) +
+            pScale * ped.offset * ROAD_WIDTH * (W / 2);
+          const py = U.lerp(segment.p1.screen.y, segment.p2.screen.y, percent);
+          blitSprite(ctx, canvas, pScale, px, py, ped.worldW, segment.clip, false, W, H);
+        }
+      }
+
       for (let si = 0; si < segment.sprites.length; si++) {
         const sprite = segment.sprites[si];
         const meta = Road.SPRITE_META[sprite.key];
@@ -372,9 +410,188 @@
     ctx.restore();
   }
 
-  const Render = {
-    background, road, player, gauge, speedLines, vignette, particles, texts,
-  };
+  /* -------------------------------------------------------------- cockpit */
+  function rrect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  /* First-person cockpit: roof, A-pillars, dash, mirror, wheel + driver arms */
+  function cockpit(ctx, W, H, o) {
+    const bounce = o.bounce || 0;
+    const steer = U.clamp(o.steer || 0, -1, 1);
+    const dashY = H * 0.86 + bounce * 0.5;
+
+    ctx.save();
+
+    /* glass tint + one diagonal reflection streak */
+    ctx.globalAlpha = 0.045;
+    ctx.fillStyle = '#9fd8ff';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 0.05;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(W * 0.62, 0); ctx.lineTo(W * 0.74, 0);
+    ctx.lineTo(W * 0.40, H * 0.62); ctx.lineTo(W * 0.32, H * 0.62);
+    ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+
+    /* roof band + A-pillars */
+    ctx.fillStyle = '#0d1020';
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(W, 0);
+    ctx.lineTo(W, H * 0.05); ctx.lineTo(0, H * 0.065);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(W * 0.13, 0); ctx.lineTo(0, H * 0.66);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(W, 0); ctx.lineTo(W * 0.87, 0); ctx.lineTo(W, H * 0.66);
+    ctx.closePath(); ctx.fill();
+
+    /* rear-view mirror on a stem from the roof */
+    ctx.fillStyle = '#141830';
+    ctx.fillRect(W / 2 - 3, H * 0.04, 6, H * 0.03);
+    rrect(ctx, W / 2 - W * 0.085, H * 0.062, W * 0.17, H * 0.058, 9);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(130,165,205,0.4)';
+    rrect(ctx, W / 2 - W * 0.077, H * 0.070, W * 0.154, H * 0.042, 6);
+    ctx.fill();
+
+    /* dashboard */
+    ctx.fillStyle = '#12152a';
+    ctx.beginPath();
+    ctx.moveTo(0, dashY + H * 0.05);
+    ctx.quadraticCurveTo(W * 0.5, dashY - H * 0.085, W, dashY + H * 0.05);
+    ctx.lineTo(W, H); ctx.lineTo(0, H);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, dashY + H * 0.05);
+    ctx.quadraticCurveTo(W * 0.5, dashY - H * 0.085, W, dashY + H * 0.05);
+    ctx.stroke();
+
+    /* steering wheel + driver arms */
+    const wr = H * 0.26;
+    const wcx = W / 2, wcy = H * 0.97 + bounce * 0.7;
+    const rot = steer * 0.9;
+    const hands = [Math.PI * 1.06 + rot, Math.PI * 1.94 + rot].map((a) => ({
+      x: wcx + Math.cos(a) * wr * 0.94,
+      y: wcy + Math.sin(a) * wr * 0.94,
+    }));
+    const shoulders = [
+      { x: W * 0.10, y: H * 1.04 },
+      { x: W * 0.90, y: H * 1.04 },
+    ];
+
+    /* sleeves from shoulder to grip, under the rim */
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      const s = shoulders[i], h = hands[i];
+      const mx = (s.x + h.x) / 2, my = (s.y + h.y) / 2;
+      const out = i === 0 ? -1 : 1;
+      ctx.strokeStyle = '#2b3047';
+      ctx.lineWidth = H * 0.055;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.quadraticCurveTo(mx + out * W * 0.05, my + H * 0.04, h.x, h.y);
+      ctx.stroke();
+      ctx.strokeStyle = o.accent || '#ff5a48';
+      ctx.lineWidth = H * 0.013;
+      ctx.beginPath();
+      ctx.moveTo(s.x + out * H * 0.022, s.y);
+      ctx.quadraticCurveTo(mx + out * W * 0.05 + out * H * 0.022, my + H * 0.04, h.x, h.y);
+      ctx.stroke();
+    }
+
+    /* wheel */
+    ctx.save();
+    ctx.translate(wcx, wcy);
+    ctx.rotate(rot);
+    ctx.strokeStyle = '#191d30';
+    ctx.lineWidth = H * 0.038;
+    ctx.beginPath(); ctx.arc(0, 0, wr, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#2b3049';
+    ctx.lineWidth = H * 0.016;
+    ctx.beginPath(); ctx.arc(0, 0, wr, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#20253c';
+    ctx.lineWidth = H * 0.024;
+    for (let i = 0; i < 3; i++) {
+      const a = Math.PI / 2 + i * (Math.PI * 2 / 3);
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * wr * 0.2, Math.sin(a) * wr * 0.2);
+      ctx.lineTo(Math.cos(a) * wr * 0.9, Math.sin(a) * wr * 0.9);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#10131f';
+    ctx.beginPath(); ctx.arc(0, 0, wr * 0.24, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = o.accent || '#ff5a48';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, wr * 0.24, 0, Math.PI * 2); ctx.stroke();
+    /* 12-o'clock marker */
+    ctx.strokeStyle = '#e8ecf5';
+    ctx.lineWidth = H * 0.012;
+    ctx.beginPath(); ctx.moveTo(0, -wr * 0.8); ctx.lineTo(0, -wr); ctx.stroke();
+    ctx.restore();
+
+    /* gloved hands gripping the rim */
+    for (let i = 0; i < 2; i++) {
+      const h = hands[i];
+      ctx.fillStyle = '#d9dde6';
+      ctx.beginPath(); ctx.arc(h.x, h.y, H * 0.032, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#aab0bf';
+      ctx.beginPath(); ctx.arc(h.x, h.y + H * 0.013, H * 0.021, 0, Math.PI); ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /* --------------------------------------------- windshield ketchup splats */
+  function splats(ctx, list, W, H) {
+    if (!list || !list.length) return;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const fadeStart = s.life * 0.55;
+      const a = s.age < fadeStart ? 1 :
+        Math.max(0, 1 - (s.age - fadeStart) / (s.life - fadeStart));
+      if (a <= 0) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.85 * a;
+      ctx.fillStyle = '#c1121f';
+      ctx.beginPath();
+      for (let b = 0; b < s.blobs.length; b++) {
+        const bl = s.blobs[b];
+        const bx = s.x + bl.dx * s.scale, by = s.y + bl.dy * s.scale, br = bl.r * s.scale;
+        ctx.moveTo(bx + br, by);
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.strokeStyle = '#c1121f';
+      ctx.lineCap = 'round';
+      const grow = Math.min(1, s.age * 1.6);
+      for (let d = 0; d < s.drips.length; d++) {
+        const dr = s.drips[d];
+        ctx.lineWidth = dr.w * s.scale;
+        ctx.beginPath();
+        ctx.moveTo(s.x + dr.dx * s.scale, s.y + dr.dy * s.scale);
+        ctx.lineTo(s.x + dr.dx * s.scale, s.y + (dr.dy + dr.len * grow) * s.scale);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+const Render = {
+  background, road, player, cockpit, gauge, speedLines, vignette,
+  particles, texts, splats,
+};
 
   global.Render = Render;
   if (typeof module !== 'undefined' && module.exports) module.exports = Render;
