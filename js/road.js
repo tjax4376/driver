@@ -111,7 +111,7 @@
       seed: 20260101,
       timeStart: 60,
       timeBonus: 25,
-      traffic: { count: 22, speed: [0.30, 0.52] },
+      traffic: { count: 12, speed: [0.38, 0.58] },
       theme: THEMES.coast,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -135,7 +135,7 @@
       seed: 95271,
       timeStart: 55,
       timeBonus: 22,
-      traffic: { count: 30, speed: [0.38, 0.62] },
+      traffic: { count: 16, speed: [0.45, 0.65] },
       theme: THEMES.canyon,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -162,7 +162,7 @@
       seed: 31415926,
       timeStart: 50,
       timeBonus: 20,
-      traffic: { count: 38, speed: [0.44, 0.70] },
+      traffic: { count: 20, speed: [0.50, 0.72] },
       theme: THEMES.city,
       layout(api) {
         const { addStraight, addCurve, addHills, addSCurves, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;

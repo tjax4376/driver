@@ -183,15 +183,86 @@
       this.cars = [];
       const types = ['sedan', 'sedan', 'sport', 'sport', 'van', 'truck'];
       for (let i = 0; i < def.traffic.count; i++) {
-        this.cars.push({
-          z: U.randRange(0.04, 0.96) * this.track.trackLength,
-          offset: U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08),
+        const car = {
           speed: MAX_SPEED * U.randRange(def.traffic.speed[0], def.traffic.speed[1]),
           type: U.randChoice(types),
           colorIdx: U.randInt(0, global.Sprites.CAR_COLORS.length - 1),
           wasAhead: true,
-        });
+        };
+        car.v = car.speed;
+        /* uniform placement, but no window may hold all three lanes;
+           if sampling keeps failing, keep the least crowded placement */
+        let bestZ = 0, bestOffset = 0, bestSize = 99;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const z = U.randRange(0.10, 0.96) * this.track.trackLength;
+          const offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
+          const size = this._windowMax(z, this._laneOf(offset));
+          if (size < bestSize) { bestZ = z; bestOffset = offset; bestSize = size; }
+          if (size <= 2) break;
+        }
+        car.z = bestZ;
+        car.offset = bestOffset;
+        this.cars.push(car);
       }
+    },
+
+    /* lanes occupied by other cars within +/- rangeSeg of z */
+    _windowLanes(z, exclude, rangeSeg) {
+      const r = (rangeSeg || 20) * SEG;
+      const lanes = new Set();
+      for (let i = 0; i < this.cars.length; i++) {
+        const other = this.cars[i];
+        if (other === exclude) continue;
+        const d = U.ringDelta(other.z, z, this.track.trackLength);
+        if (d < -r || d > r) continue;
+        lanes.add(this._laneOf(other.offset));
+      }
+      return lanes;
+    },
+
+    _laneOf(offset) {
+      let best = 0, bd = 1e9;
+      for (let i = 0; i < Road.LANES_X.length; i++) {
+        const d = Math.abs(Road.LANES_X[i] - offset);
+        if (d < bd) { bd = d; best = i; }
+      }
+      return best;
+    },
+
+    /* distinct lanes inside the tightest ±20-seg window once a car in
+       laneIdx sits at zc; 3 means the spot would wall off every lane.
+       Checking window edges at car positions (zc±20, other±20) is exact:
+       any walled window of width 40 contains lo+20 as a valid center. */
+    _windowMax(zc, laneIdx) {
+      const centers = [zc + 20 * SEG, zc - 20 * SEG];
+      for (let i = 0; i < this.cars.length; i++) {
+        const other = this.cars[i];
+        const d = U.ringDelta(other.z, zc, this.track.trackLength);
+        if (d < -80 * SEG || d > 80 * SEG) continue;
+        centers.push(other.z + 20 * SEG, other.z - 20 * SEG);
+      }
+      let max = 1;
+      for (let i = 0; i < centers.length; i++) {
+        const lanes = this._windowLanes(centers[i], null);
+        lanes.add(laneIdx);
+        if (lanes.size > max) max = lanes.size;
+      }
+      return max;
+    },
+
+    /* place a car ahead of the player in a window that leaves a lane open;
+       false means "stay behind" when no safe spot exists */
+    _respawnAhead(car) {
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const z = U.increase(this.playerZ() + U.randRange(120, 260) * SEG, 0, this.track.trackLength);
+        const offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
+        if (this._windowMax(z, this._laneOf(offset)) > 2) continue;
+        car.z = z;
+        car.offset = offset;
+        car.wasAhead = true;
+        return true;
+      }
+      return false;
     },
 
     buildProgressMarks() {
@@ -701,17 +772,25 @@
       const pz = this.playerZ();
       for (let i = 0; i < this.cars.length; i++) {
         const car = this.cars[i];
-        car.z = U.increase(car.z, car.speed * dt, trackLength);
-        const dz = U.ringDelta(car.z, pz, trackLength);
-        if (dz > (DRAW_DISTANCE + 80) * SEG) {
-          car.z = U.increase(pz - U.randRange(15, 50) * SEG, 0, trackLength);
-          car.offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
-          car.wasAhead = false;
-        } else if (dz < -60 * SEG) {
-          car.z = U.increase(pz + U.randRange(120, 260) * SEG, 0, trackLength);
-          car.offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
-          car.wasAhead = true;
+        /* target speed: own speed, matched to a slower car ahead in our lane */
+        let target = car.speed;
+        for (let j = 0; j < this.cars.length; j++) {
+          const other = this.cars[j];
+          if (other === car || Math.abs(other.offset - car.offset) > 0.3) continue;
+          const d = U.ringDelta(other.z, car.z, trackLength);
+          if (d > 0 && d < 12 * SEG && other.v < car.v) { target = other.v; break; }
         }
+        /* never join a two-lane pack ahead — hold back so a lane stays open */
+        const own = this._laneOf(car.offset);
+        const aheadLanes = this._windowLanes(car.z, car, 15);
+        if (aheadLanes.size === 2 && !aheadLanes.has(own)) target = 0;
+        car.v += U.clamp(target - car.v, -6000 * dt, 3000 * dt);
+        car.z = U.increase(car.z, car.v * dt, trackLength);
+        /* distance ahead around the ring; ringDelta would fold the far half of
+           the track into negative deltas and teleport far-ahead cars into view */
+        let fwd = car.z - pz;
+        if (fwd < 0) fwd += trackLength;
+        if (fwd > trackLength - 60 * SEG) this._respawnAhead(car);
         const idx = Math.floor(car.z / SEG) % n;
         let arr = carsBySeg.get(idx);
         if (!arr) { arr = []; carsBySeg.set(idx, arr); }
