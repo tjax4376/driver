@@ -21,10 +21,8 @@
   const ACCEL = MAX_SPEED / 3.6;
   const BRAKE = -MAX_SPEED / 1.1;
   const DECEL = -MAX_SPEED / 6;
-  const OFFROAD_DECEL = -MAX_SPEED / 1.6;
-  const OFFROAD_LIMIT = MAX_SPEED * 0.28;
-  const CENTRIFUGAL = 0.30;
-  const STEER_RATE = 2.4;
+  const CENTRIFUGAL = 0.26;
+  const STEER_RATE = 2.6;
 
   const PLAYER_W = Road.PLAYER_WORLD_W / ROAD_WIDTH;
   const NEAR_MISS_DIST = 0.55;
@@ -660,16 +658,26 @@
       } else {
         this.speed += DECEL * 2.5 * dt;
       }
-      if (offroad && this.speed > OFFROAD_LIMIT) this.speed += OFFROAD_DECEL * dt;
+      /* off-road: drag and a speed ceiling that scale with how deep past
+         the rumble strip you are — clipping the edge barely costs speed */
+      const off = Math.abs(this.playerX) - 1;
+      if (off > 0) {
+        const depth = Math.min(1, off / 1.2);
+        this.speed -= MAX_SPEED * (0.10 + 0.30 * depth) * dt;
+        const cap = MAX_SPEED * U.clamp(0.92 - off * 0.48, 0.28, 0.92);
+        if (this.speed > cap) this.speed += (cap - this.speed) * Math.min(1, dt * 3);
+      }
       this.speed = U.clamp(this.speed, 0, MAX_SPEED);
 
       /* lateral */
       if (this.spinT <= 0) {
         const steer = (this.in.right ? 1 : 0) - (this.in.left ? 1 : 0);
-        const dx = dt * STEER_RATE * speedPct;
-        this.playerX += steer * dx;
-        this.playerX -= dx * speedPct * seg.curve * CENTRIFUGAL;
         this.steerSmooth = U.lerp(this.steerSmooth, steer, Math.min(1, dt * 9));
+        /* some steering authority even at low speed, full authority at pace */
+        const authority = 0.55 + 0.45 * Math.min(1, speedPct * 1.5);
+        const dx = dt * STEER_RATE * authority;
+        this.playerX += this.steerSmooth * dx;
+        this.playerX -= dx * speedPct * seg.curve * CENTRIFUGAL;
       } else {
         this.steerSmooth = U.lerp(this.steerSmooth, 0, Math.min(1, dt * 4));
       }
