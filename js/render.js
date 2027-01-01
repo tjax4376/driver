@@ -248,6 +248,22 @@
         }
       }
 
+      /* clankers crossing (or wrecked after a clank) */
+      const bots = o.botsBySeg && o.botsBySeg.get(index);
+      if (bots) {
+        for (let bi = 0; bi < bots.length; bi++) {
+          const bot = bots[bi];
+          const canvas = global.Sprites.botCanvas(bot.hit ? 2 : bot.frame);
+          const percent = (((bot.z % SEG) + SEG) % SEG) / SEG;
+          const bScale = U.lerp(segment.p1.screen.scale, segment.p2.screen.scale, percent);
+          if (bScale <= 0) continue;
+          const bx = U.lerp(segment.p1.screen.x, segment.p2.screen.x, percent) +
+            bScale * bot.offset * ROAD_WIDTH * (W / 2);
+          const by = U.lerp(segment.p1.screen.y, segment.p2.screen.y, percent);
+          blitSprite(ctx, canvas, bScale, bx, by, bot.worldW, segment.clip, false, W, H);
+        }
+      }
+
       for (let si = 0; si < segment.sprites.length; si++) {
         const sprite = segment.sprites[si];
         const meta = Road.SPRITE_META[sprite.key];

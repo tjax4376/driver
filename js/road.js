@@ -102,6 +102,40 @@
       accent: '#31e6e6',
       music: { bpm: 146, root: 51.91, chords: [[0, 3, 7], [-4, 0, 4], [-2, 2, 5], [3, 7, 10]] }, /* Db-ish */
     },
+    frost: {
+      id: 'frost',
+      sky: ['#6fa8cc', '#b8d9ee', '#eef8ff'],
+      stars: false,
+      sun: { color: '#ffffff', glow: '#dfefff', x: 0.70, y: 0.26, r: 40 },
+      clouds: 'rgba(255,255,255,0.8)',
+      mtnFar: '#8fb4cf', mtnNear: '#6a93b4', snow: true,
+      fog: '#dcecf7',
+      colors: {
+        light: { road: '#8a8f9c', grass: '#e8f1f8', rumble: '#ffffff', lane: '#ffffff' },
+        dark:  { road: '#828794', grass: '#dce8f2', rumble: '#3f7fae', lane: null },
+      },
+      scenery: [['pine', 6], ['rock', 2], ['rockSmall', 2], ['billboard', 1]],
+      billboards: ['FROST', 'ICE PASS', 'SUMMIT'],
+      accent: '#7fd4ff',
+      music: { bpm: 132, root: 53.41, chords: [[0, 3, 7], [5, 8, 12], [-2, 2, 5], [3, 7, 10]] }, /* F-ish */
+    },
+    inferno: {
+      id: 'inferno',
+      sky: ['#160404', '#4a0e08', '#a83210'],
+      stars: false,
+      sun: { color: '#ff8c42', glow: '#ff3d00', x: 0.5, y: 0.42, r: 70 },
+      clouds: 'rgba(60,20,15,0.6)',
+      mtnFar: '#5a1a12', mtnNear: '#38100c', snow: false,
+      fog: '#200806',
+      colors: {
+        light: { road: '#4a4147', grass: '#57322c', rumble: '#ffb03a', lane: '#ffd9a0' },
+        dark:  { road: '#443c42', grass: '#4d2b26', rumble: '#e2543e', lane: null },
+      },
+      scenery: [['rock', 4], ['rockSmall', 3], ['cone', 2], ['billboard', 1]],
+      billboards: ['MAGMA', 'LAVA X', 'DANGER'],
+      accent: '#ff6a00',
+      music: { bpm: 152, root: 49.00, chords: [[0, 3, 7], [-4, 0, 4], [1, 5, 8], [-2, 2, 5]] }, /* G-ish dark */
+    },
   };
 
   /* ---------------------------------------------------------------- stages */
@@ -115,6 +149,7 @@
       timeStart: 60,
       timeBonus: 25,
       traffic: { count: 12, speed: [0.38, 0.58] },
+      hazards: { weeds: 7 },
       theme: THEMES.coast,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -139,6 +174,7 @@
       timeStart: 55,
       timeBonus: 22,
       traffic: { count: 16, speed: [0.45, 0.65] },
+      hazards: { peds: 5 },
       theme: THEMES.canyon,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -166,6 +202,7 @@
       timeStart: 50,
       timeBonus: 20,
       traffic: { count: 20, speed: [0.50, 0.72] },
+      hazards: { bots: 6 },
       theme: THEMES.city,
       layout(api) {
         const { addStraight, addCurve, addHills, addSCurves, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -183,6 +220,60 @@
         addCurve(30, -C.MEDIUM, 0);
         addStraight(20);
         addDownhillToEnd(25);
+      },
+    },
+    {
+      id: 'frost',
+      name: 'FROSTLINE',
+      sub: 'Snow sweeps & frozen crests',
+      difficulty: 4,
+      seed: 2718281,
+      timeStart: 48,
+      timeBonus: 18,
+      traffic: { count: 18, speed: [0.50, 0.70] },
+      hazards: { weeds: 5, bots: 5 },
+      theme: THEMES.frost,
+      layout(api) {
+        const { addStraight, addCurve, addSCurves, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
+        addStraight(30);
+        addCurve(45, C.MEDIUM, 10);
+        addLowRollingHills(25, 18);
+        addSCurves();
+        addCurve(35, -C.MEDIUM, -15);
+        addStraight(25);
+        addHills(25, 30);
+        addCurve(40, C.MEDIUM, 0);
+        addChicane();
+        addStraight(20);
+        addDownhillToEnd(20);
+      },
+    },
+    {
+      id: 'inferno',
+      name: 'MAGMA RIDGE',
+      sub: 'Chicanes, jumps & the final climb',
+      difficulty: 5,
+      seed: 1618033,
+      timeStart: 45,
+      timeBonus: 16,
+      traffic: { count: 22, speed: [0.55, 0.75] },
+      hazards: { weeds: 4, peds: 4, bots: 7 },
+      theme: THEMES.inferno,
+      layout(api) {
+        const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
+        addStraight(20);
+        addCurve(25, -C.HARD, 0);
+        addChicane();
+        addHills(30, 45);
+        addCurve(30, C.HARD, 25);
+        addStraight(15);
+        addCurve(25, -C.HARD, -25);
+        addChicane();
+        addCurve(35, C.HARD, 0);
+        addLowRollingHills(20, 30);
+        addCurve(30, -C.HARD, 0);
+        addStraight(15);
+        addDownhillToEnd(20);
       },
     },
   ];

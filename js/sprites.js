@@ -582,7 +582,7 @@
   }
 
   function billboardCanvas(idx, words) {
-    const key = 'bb' + idx;
+    const key = 'bb' + idx + ':' + (words && words[0] ? words[0] : '');
     const cache = billboardCanvas._cache || (billboardCanvas._cache = {});
     if (cache[key]) return cache[key];
     const w = 440, h = 330;
@@ -674,19 +674,20 @@
   }
 
   /* ----------------------------------------------------------- backdrops */
-  function cloudCanvas() {
+  function cloudCanvas(color) {
     const cache = cloudCanvas._cache || (cloudCanvas._cache = {});
-    if (cache.cloud) return cache.cloud;
+    const key = 'cloud:' + color;
+    if (cache[key]) return cache[key];
     const w = 340, h = 150;
     const c = makeCanvas(w, h);
     const g = c.getContext('2d');
     if ('filter' in g) g.filter = 'blur(7px)';
-    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.fillStyle = color;
     [[0.28, 0.62, 0.20], [0.46, 0.44, 0.26], [0.66, 0.58, 0.20], [0.52, 0.68, 0.22], [0.8, 0.68, 0.14]].forEach(b => {
       g.beginPath(); g.ellipse(b[0] * w, b[1] * h, b[2] * w, b[2] * w * 0.72, 0, 0, Math.PI * 2); g.fill();
     });
     if ('filter' in g) g.filter = 'none';
-    cache.cloud = c;
+    cache[key] = c;
     return c;
   }
 
@@ -885,6 +886,64 @@
     return c;
   }
 
+  /* ------------------------------------------------------- hazard: clanker bot */
+  function botCanvas(frame) {
+    const cache = botCanvas._cache || (botCanvas._cache = {});
+    if (cache[frame]) return cache[frame];
+    const c = makeCanvas(64, 128);
+    const g = c.getContext('2d');
+    const hull = '#8b96ad', hullDark = '#5d6678', joint = '#39404f';
+    const eye = '#35e6e6';
+    if (frame === 2) {
+      /* wrecked: sprawled on its side, eyes dark, last sparks fading */
+      g.fillStyle = hullDark;
+      rr(g, 10, 92, 44, 22, 6); g.fill();
+      g.fillStyle = hull;
+      rr(g, 14, 84, 30, 20, 5); g.fill();
+      g.fillStyle = joint;
+      rr(g, 40, 96, 16, 8, 3); g.fill();
+      g.fillStyle = '#20242c';
+      rr(g, 16, 88, 12, 6, 2); g.fill();
+      g.strokeStyle = '#ffd23f'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(46, 82); g.lineTo(52, 74); g.stroke();
+      g.beginPath(); g.moveTo(50, 88); g.lineTo(58, 84); g.stroke();
+    } else {
+      const step = frame === 0 ? 1 : -1;
+      /* legs + feet */
+      g.strokeStyle = joint; g.lineWidth = 8; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(26, 84); g.lineTo(26 - 9 * step, 116); g.stroke();
+      g.beginPath(); g.moveTo(38, 84); g.lineTo(38 + 9 * step, 116); g.stroke();
+      g.fillStyle = hullDark;
+      g.fillRect(26 - 9 * step - 6, 112, 13, 7);
+      g.fillRect(38 + 9 * step - 6, 112, 13, 7);
+      /* torso + chest core */
+      g.fillStyle = hull;
+      rr(g, 18, 42, 28, 44, 7); g.fill();
+      g.fillStyle = hullDark;
+      rr(g, 22, 48, 20, 12, 4); g.fill();
+      g.fillStyle = eye;
+      g.beginPath(); g.arc(32, 66, 5, 0, Math.PI * 2); g.fill();
+      /* arms swing opposite the legs */
+      g.strokeStyle = hullDark; g.lineWidth = 6; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(20, 48); g.lineTo(20 + 7 * step, 78); g.stroke();
+      g.beginPath(); g.moveTo(44, 48); g.lineTo(44 - 7 * step, 78); g.stroke();
+      /* head + visor + antenna */
+      g.fillStyle = hull;
+      rr(g, 20, 14, 24, 24, 6); g.fill();
+      g.fillStyle = '#20242c';
+      rr(g, 24, 22, 16, 8, 3); g.fill();
+      g.fillStyle = eye;
+      g.fillRect(26, 24, 5, 4);
+      g.fillRect(33, 24, 5, 4);
+      g.strokeStyle = joint; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(32, 14); g.lineTo(32, 6); g.stroke();
+      g.fillStyle = '#ff5a48';
+      g.beginPath(); g.arc(32, 5, 3, 0, Math.PI * 2); g.fill();
+    }
+    cache[frame] = c;
+    return c;
+  }
+
   function buildTheme(theme) {
     if (themeCache[theme.id]) return themeCache[theme.id];
     const sprites = {
@@ -914,7 +973,7 @@
       skylineFar: theme.skyline ? skylineCanvas('#131a33', 777, 0.16, true) : null,
       skylineNear: theme.skyline ? skylineCanvas('#0c1024', 555, 0.30, false) : null,
       stars: theme.stars ? starsCanvas() : null,
-      cloud: theme.clouds ? cloudCanvas() : null,
+      cloud: theme.clouds ? cloudCanvas(theme.clouds) : null,
     };
     const built = { sprites, bg };
     themeCache[theme.id] = built;
@@ -923,7 +982,7 @@
 
   const Sprites = {
     CAR_TYPES, CAR_COLORS,
-    carCanvas, playerCanvas, weedCanvas, pedCanvas, buildTheme,
+    carCanvas, playerCanvas, weedCanvas, pedCanvas, botCanvas, buildTheme,
   };
 
   global.Sprites = Sprites;

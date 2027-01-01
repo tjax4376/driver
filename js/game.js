@@ -175,6 +175,7 @@
       this.demo = !!demo;
       this.weeds = [];
       this.peds = [];
+      this.bots = [];
       this.splats = [];
       this.wobbleT = 0;
       this.weedCd = 0;
@@ -185,29 +186,46 @@
       this.buildProgressMarks();
     },
 
-    /* stage hazards: tumbleweeds roll on Coastline, pedestrians cross Canyon */
+    /* stage hazards from the stage def: weeds roll, peds and clankers cross */
     spawnHazards() {
-      const id = this.track.def.id;
+      const hz = this.track.def.hazards || {};
       const TL = this.track.trackLength;
-      if (id === 'coast') {
-        for (let i = 0; i < 7; i++) {
-          this.weeds.push({
-            z: U.randRange(0.08, 0.95) * TL,
-            worldW: 600,
-            amp: U.randRange(1.5, 2.2),
-            spd: U.randRange(0.5, 0.95),
-            phase: U.randRange(0, Math.PI * 2),
-            zSpeed: MAX_SPEED * 0.1,
-            rot: 0,
-            rotSpd: U.randRange(3, 7) * (Math.random() < 0.5 ? -1 : 1),
-            offset: 0,
-          });
-        }
-      } else if (id === 'canyon') {
-        for (let i = 0; i < 5; i++) {
-          this.peds.push(this._newPed(U.randRange(0.1, 0.9) * TL));
-        }
+      for (let i = 0; i < (hz.weeds || 0); i++) {
+        this.weeds.push({
+          z: U.randRange(0.08, 0.95) * TL,
+          worldW: 600,
+          amp: U.randRange(1.5, 2.2),
+          spd: U.randRange(0.5, 0.95),
+          phase: U.randRange(0, Math.PI * 2),
+          zSpeed: MAX_SPEED * 0.1,
+          rot: 0,
+          rotSpd: U.randRange(3, 7) * (Math.random() < 0.5 ? -1 : 1),
+          offset: 0,
+        });
       }
+      for (let i = 0; i < (hz.peds || 0); i++) {
+        this.peds.push(this._newPed(U.randRange(0.1, 0.9) * TL));
+      }
+      for (let i = 0; i < (hz.bots || 0); i++) {
+        this.bots.push(this._newBot(U.randRange(0.1, 0.9) * TL));
+      }
+    },
+
+    _newBot(z) {
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      return {
+        z: z, worldW: 520,
+        offset: -dir * 1.8, dir: dir,
+        spd: U.randRange(0.3, 0.5),
+        phase: 0, frame: 0,
+        hit: false, down: 0,
+      };
+    },
+
+    _recycleBot(bot, pz, TL) {
+      const nb = this._newBot(U.increase(pz + U.randRange(250, 500) * SEG, 0, TL));
+      bot.z = nb.z; bot.offset = nb.offset; bot.dir = nb.dir; bot.spd = nb.spd;
+      bot.hit = false; bot.down = 0; bot.phase = 0; bot.frame = 0;
     },
 
     _newPed(z) {
@@ -259,6 +277,21 @@
           this._recyclePed(ped, pz, TL);
         }
       }
+      for (let i = 0; i < this.bots.length; i++) {
+        const bot = this.bots[i];
+        if (bot.hit) {
+          bot.down -= dt;
+          if (bot.down <= 0) this._recycleBot(bot, pz, TL);
+          continue;
+        }
+        bot.offset += bot.dir * bot.spd * dt;
+        bot.phase += dt * 4;
+        bot.frame = Math.floor(bot.phase) % 2;
+        const ahead = U.ringDelta(bot.z, pz, TL);
+        if (ahead < -15 * SEG || ahead > 500 * SEG || Math.abs(bot.offset) > 1.85) {
+          this._recycleBot(bot, pz, TL);
+        }
+      }
       if (this.wobbleT > 0) this.wobbleT -= dt;
       if (this.weedCd > 0) this.weedCd -= dt;
       for (let i = this.splats.length - 1; i >= 0; i--) {
@@ -285,6 +318,21 @@
       } else {
         this.popup('STRIKE ' + this.pedHits + '/3', '#ff2d2d', this.W / 2, this.H * 0.36, 36);
       }
+    },
+
+    hitBot(bot) {
+      bot.hit = true;
+      bot.down = 1.2;
+      this.speed *= 0.4;
+      this.timeLeft -= 2;
+      this.damage += 25;
+      this.invulnT = 0.8;
+      this._justHit = true;
+      this.combo = 0;
+      this.spawnSparks(this.playerX >= bot.offset ? 1 : -1);
+      global.AudioSys.crash(0.7);
+      this.shake(0.45, 14);
+      this.popup('CLANK!  −2s', '#9fd8ff', this.W / 2, this.H * 0.38, 34);
     },
 
     spawnSplat() {
@@ -445,7 +493,7 @@
         card.className = 'stage-card';
         card.type = 'button';
         card.dataset.idx = String(i);
-        const stars = '★'.repeat(st.difficulty) + '☆'.repeat(3 - st.difficulty);
+        const stars = '★'.repeat(Math.min(st.difficulty, 5)) + '☆'.repeat(Math.max(0, 5 - st.difficulty));
         card.innerHTML =
           '<span class="swatch" style="background:linear-gradient(135deg,' + st.theme.sky[1] + ',' + st.theme.accent + ')"></span>' +
           '<span class="stage-name">' + st.name + '</span>' +
@@ -527,7 +575,7 @@
         case 'r': case 'R':
           if (down && this.state !== STATE.TITLE) this.restart();
           break;
-        case '1': case '2': case '3':
+        case '1': case '2': case '3': case '4': case '5':
           if (down && this.state === STATE.TITLE) this.selectStage(Number(k) - 1);
           break;
         default: used = false;
@@ -1039,6 +1087,20 @@
         }
       }
 
+      /* clankers — heavy slow + clock penalty + spark shower */
+      for (let i = 0; i < this.bots.length; i++) {
+        const bot = this.bots[i];
+        if (bot.hit) continue;
+        const dz = U.ringDelta(bot.z, pz, trackLength);
+        if (dz > -SEG * 0.5 && dz < SEG * 1.0) {
+          const bw = bot.worldW / ROAD_WIDTH;
+          if (U.overlap(this.playerX, PLAYER_W, bot.offset, bw, 0.75)) {
+            this.hitBot(bot);
+            return;
+          }
+        }
+      }
+
       /* scenery */
       for (let k = 0; k <= 2; k++) {
         const segment = this.track.segments[(idx + k) % n];
@@ -1248,6 +1310,7 @@
         carsBySeg: this._carsBySeg || new Map(),
         weedsBySeg: this._hazardsBySeg(this.weeds, '_weedSeg'),
         pedsBySeg: this._hazardsBySeg(this.peds, '_pedSeg'),
+        botsBySeg: this._hazardsBySeg(this.bots, '_botSeg'),
         drawDistance: DRAW_DISTANCE,
         fogDensity: FOG_DENSITY,
       });
