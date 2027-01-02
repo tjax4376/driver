@@ -1,5 +1,5 @@
 /* DRIVER — game.js
-   State machine, physics, traffic AI, collisions, scoring, HUD, input.
+   State machine, physics, rival AI, collisions, scoring, HUD, input.
    Boots on load; renders to #game canvas. */
 (function (global) {
   'use strict';
@@ -26,7 +26,9 @@
   const PLAYER_W = Road.PLAYER_WORLD_W / ROAD_WIDTH;
   const NEAR_MISS_DIST = 0.55;
   const COMBO_WINDOW = 6;
-  const SPIN_TIME = 0.9;
+   const SPIN_TIME = 0.9;
+   const GRID_GAP = 14 * SEG;      /* arc distance between grid rows */
+   const MAX_CARS = 8;             /* player + 7 rivals */
 
   const STATE = { TITLE: 0, COUNTDOWN: 1, RACING: 2, PAUSED: 3, FINISHED: 4, GAMEOVER: 5 };
 
@@ -48,6 +50,11 @@
     save() { try { global.localStorage.setItem(this.KEY, JSON.stringify(this._data)); } catch (e) {} },
     records() { return this.load().records; },
     settings() { return this.load().settings; },
+    career() {
+      const d = this.load();
+      if (!d.career) d.career = { on: false, idx: 0, slot: MAX_CARS - 1 };
+      return d.career;
+    },
     best(stageId) { return this.records()[stageId] || null; },
     submit(stageId, res) {
       const rec = this.records();
@@ -64,8 +71,11 @@
 
   /* ---------------------------------------------------------------- game */
   const Game = {
+    STATE,
     state: STATE.TITLE,
     stageIdx: 0,
+    gridSlot: MAX_CARS - 1,
+    place: MAX_CARS,
     time: 0,
     lastT: 0,
     W: 0, H: 0, dpr: 1,
@@ -135,7 +145,7 @@
     },
 
     ensureTrack(stageIdx) {
-      const def = Road.STAGES[stageIdx];
+      const def = Road.TRACKS[stageIdx];
       if (this.track && this.track.def.id === def.id) return;
       this.stageIdx = stageIdx;
       this.track = Road.buildStage(def);
@@ -152,7 +162,14 @@
       this.surface = 'asphalt';
       this.surf = Road.SURFACES.asphalt;
       this.braking = false;
-      this.lap = 0;
+      /* grid start: rows of two behind the line, our slot from career place */
+      const TL0 = this.track.trackLength;
+      this.gridOff = Math.floor(this.gridSlot / 2) * GRID_GAP;
+      this.startZ = U.increase(-this.gridOff, 0, TL0);
+      this.position = this.startZ;
+      this.raceDist = 0;
+      this.finishDist = TL0 + this.gridOff;
+      this.place = this.gridSlot + 1;
       this.timeLeft = def.timeStart;
       this.raceTime = 0;
       this.score = 0;
@@ -186,7 +203,7 @@
       this.weedCd = 0;
       this.pedHits = 0;
       this.view = this.view || 'cockpit';
-      this.spawnTraffic();
+      this.spawnRivals();
       this.spawnHazards();
       this.buildProgressMarks();
     },
@@ -375,6 +392,7 @@
       let last = 0;
       this.checkpointsTaken.forEach((idx) => { if (idx > last) last = idx; });
       this.position = (last * SEG) % this.track.trackLength;
+      this.raceDist = (this.position - this.startZ + this.track.trackLength) % this.track.trackLength;
       this.playerX = 0;
       this.speed = 0;
       this.spinT = 0;
@@ -388,91 +406,39 @@
       this.popup('BACK TO CHECKPOINT', this.theme.accent, this.W / 2, this.H * 0.3, 34);
     },
 
-    spawnTraffic() {
-      const def = this.track.def;
+    /* rival fleet: same car shape as the player, different liveries.
+       They line up on the grid and race for real once GO! drops. */
+    spawnRivals() {
       this.cars = [];
-      const types = ['sedan', 'sedan', 'sport', 'sport', 'van', 'truck'];
-      for (let i = 0; i < def.traffic.count; i++) {
-        const car = {
-          speed: MAX_SPEED * U.randRange(def.traffic.speed[0], def.traffic.speed[1]),
-          type: U.randChoice(types),
-          colorIdx: U.randInt(0, global.Sprites.CAR_COLORS.length - 1),
-          wasAhead: true,
-        };
-        car.v = car.speed;
-        /* uniform placement, but no window may hold all three lanes;
-           if sampling keeps failing, keep the least crowded placement */
-        let bestZ = 0, bestOffset = 0, bestSize = 99;
-        for (let attempt = 0; attempt < 12; attempt++) {
-          const z = U.randRange(0.10, 0.96) * this.track.trackLength;
-          const offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
-          const size = this._windowMax(z, this._laneOf(offset));
-          if (size < bestSize) { bestZ = z; bestOffset = offset; bestSize = size; }
-          if (size <= 2) break;
-        }
-        car.z = bestZ;
-        car.offset = bestOffset;
-        this.cars.push(car);
+      const TL = this.track.trackLength;
+      const free = [];
+      for (let i = 0; i < MAX_CARS; i++) if (i !== this.gridSlot) free.push(i);
+      const rivals = [];
+      for (let i = 0; i < MAX_CARS - 1; i++) {
+        rivals.push({
+          skill: U.clamp(0.80 + 0.028 * this.track.def.difficulty + U.randRange(-0.03, 0.06), 0.75, 0.99),
+          colors: Road.RIVAL_COLORS[i % Road.RIVAL_COLORS.length],
+        });
       }
-    },
-
-    /* lanes occupied by other cars within +/- rangeSeg of z */
-    _windowLanes(z, exclude, rangeSeg) {
-      const r = (rangeSeg || 20) * SEG;
-      const lanes = new Set();
-      for (let i = 0; i < this.cars.length; i++) {
-        const other = this.cars[i];
-        if (other === exclude) continue;
-        const d = U.ringDelta(other.z, z, this.track.trackLength);
-        if (d < -r || d > r) continue;
-        lanes.add(this._laneOf(other.offset));
+      rivals.sort((a, b) => b.skill - a.skill);
+      for (let i = 0; i < rivals.length; i++) {
+        const slot = free[i];
+        const off = Math.floor(slot / 2) * GRID_GAP;
+        const r = rivals[i];
+        r.slot = slot;
+        r.startZ = U.increase(-off, 0, TL);
+        r.z = r.startZ;
+        r.off = off;
+        r.offset = slot % 2 ? 0.33 : -0.33;
+        r.dist = 0;
+        r.v = 0;
+        r.worldW = Road.PLAYER_WORLD_W;
+        r.phase = U.randRange(0, Math.PI * 2);
+        r.finished = false;
+        r.finishTime = null;
+        r.wasAhead = true;
+        this.cars.push(r);
       }
-      return lanes;
-    },
-
-    _laneOf(offset) {
-      let best = 0, bd = 1e9;
-      for (let i = 0; i < Road.LANES_X.length; i++) {
-        const d = Math.abs(Road.LANES_X[i] - offset);
-        if (d < bd) { bd = d; best = i; }
-      }
-      return best;
-    },
-
-    /* distinct lanes inside the tightest ±20-seg window once a car in
-       laneIdx sits at zc; 3 means the spot would wall off every lane.
-       Checking window edges at car positions (zc±20, other±20) is exact:
-       any walled window of width 40 contains lo+20 as a valid center. */
-    _windowMax(zc, laneIdx) {
-      const centers = [zc + 20 * SEG, zc - 20 * SEG];
-      for (let i = 0; i < this.cars.length; i++) {
-        const other = this.cars[i];
-        const d = U.ringDelta(other.z, zc, this.track.trackLength);
-        if (d < -80 * SEG || d > 80 * SEG) continue;
-        centers.push(other.z + 20 * SEG, other.z - 20 * SEG);
-      }
-      let max = 1;
-      for (let i = 0; i < centers.length; i++) {
-        const lanes = this._windowLanes(centers[i], null);
-        lanes.add(laneIdx);
-        if (lanes.size > max) max = lanes.size;
-      }
-      return max;
-    },
-
-    /* place a car ahead of the player in a window that leaves a lane open;
-       false means "stay behind" when no safe spot exists */
-    _respawnAhead(car) {
-      for (let attempt = 0; attempt < 12; attempt++) {
-        const z = U.increase(this.playerZ() + U.randRange(120, 260) * SEG, 0, this.track.trackLength);
-        const offset = U.randChoice(Road.LANES_X) + U.randRange(-0.08, 0.08);
-        if (this._windowMax(z, this._laneOf(offset)) > 2) continue;
-        car.z = z;
-        car.offset = offset;
-        car.wasAhead = true;
-        return true;
-      }
-      return false;
     },
 
     buildProgressMarks() {
@@ -489,11 +455,27 @@
 
     playerZ() { return (this.position + PLAYER_Z) % this.track.trackLength; },
 
+    /* world x/z of an arc position + lateral offset (minimap dots);
+       lateral sign matches Render3D.worldAt */
+    worldPos(z, offset) {
+      const TL = this.track.trackLength;
+      const c = this.track.center;
+      const n = this.track.segmentCount;
+      const f = (((z % TL) + TL) % TL) / SEG;
+      const i0 = Math.floor(f) % n, i1 = (i0 + 1) % n;
+      const t = f - Math.floor(f);
+      const a = c[i0], b = c[i1];
+      const x = a.x + (b.x - a.x) * t, zz = a.z + (b.z - a.z) * t;
+      const h = a.h + (b.h - a.h) * t;
+      const lat = offset * ROAD_WIDTH;
+      return [x - Math.cos(h) * lat, zz + Math.sin(h) * lat];
+    },
+
     /* --------------------------------------------------------- UI wiring */
     buildStageCards() {
       const wrap = $('stage-select');
       wrap.innerHTML = '';
-      Road.STAGES.forEach((st, i) => {
+      Road.TRACKS.forEach((st, i) => {
         const card = document.createElement('button');
         card.className = 'stage-card';
         card.type = 'button';
@@ -516,7 +498,7 @@
     },
 
     refreshRecords() {
-      Road.STAGES.forEach((st) => {
+      Road.TRACKS.forEach((st) => {
         const elRec = $('record-' + st.id);
         if (!elRec) return;
         const b = Store.best(st.id);
@@ -538,7 +520,9 @@
       $('btn-resume').addEventListener('click', () => { global.AudioSys.click(); this.pause(false); });
       $('btn-restart-p').addEventListener('click', () => { global.AudioSys.click(); this.restart(); });
       $('btn-quit-p').addEventListener('click', () => { global.AudioSys.click(); this.toTitle(); });
-      $('btn-next').addEventListener('click', () => { global.AudioSys.click(); this.ensureTrack(this.stageIdx + 1); this.startRun(false); this.beginCountdown(); });
+      $('btn-next').addEventListener('click', () => { global.AudioSys.click(); this.nextTrack(); });
+      $('btn-career').addEventListener('click', () => this.toggleCareer());
+      this.refreshCareerLabel();
       $('btn-retry').addEventListener('click', () => { global.AudioSys.click(); this.restart(); });
       $('btn-quit').addEventListener('click', () => { global.AudioSys.click(); this.toTitle(); });
       $('btn-music').addEventListener('click', () => this.toggleMusic());
@@ -580,7 +564,7 @@
         case 'r': case 'R':
           if (down && this.state !== STATE.TITLE) this.restart();
           break;
-        case '1': case '2': case '3': case '4': case '5':
+        case '1': case '2': case '3': case '4': case '5': case '6':
           if (down && this.state === STATE.TITLE) this.selectStage(Number(k) - 1);
           break;
         default: used = false;
@@ -594,11 +578,8 @@
         case STATE.PAUSED: this.pause(false); break;
         case STATE.FINISHED:
           if (this._resultsShown) {
-            if (this.stageIdx < Road.STAGES.length - 1) {
-              this.ensureTrack(this.stageIdx + 1);
-              this.startRun(false);
-              this.beginCountdown();
-            } else this.toTitle();
+            if (this.stageIdx < Road.TRACKS.length - 1) this.nextTrack();
+            else this.toTitle();
           }
           break;
         case STATE.GAMEOVER:
@@ -658,9 +639,48 @@
 
     /* -------------------------------------------------------- state flow */
     startFromTitle() {
+      const c = Store.career();
+      if (c.on) {
+        if (c.idx >= Road.TRACKS.length) { c.idx = 0; c.slot = MAX_CARS - 1; Store.save(); }
+        this.stageIdx = c.idx;
+        this.gridSlot = c.slot;
+        this.selectStage(c.idx);
+      } else {
+        this.gridSlot = MAX_CARS - 1;
+      }
       this.ensureTrack(this.stageIdx);
       this.startRun(false);
       this.beginCountdown();
+    },
+
+    /* next circuit: starting from the grid slot we earned last time */
+    nextTrack() {
+      const nxt = this.stageIdx + 1;
+      if (nxt >= Road.TRACKS.length) { this.toTitle(); return; }
+      const c = Store.career();
+      this.gridSlot = c.on ? U.clamp(c.slot, 0, MAX_CARS - 1) : MAX_CARS - 1;
+      this.ensureTrack(nxt);
+      this.startRun(false);
+      this.beginCountdown();
+    },
+
+    toggleCareer() {
+      const c = Store.career();
+      c.on = !c.on;
+      Store.save();
+      this.refreshCareerLabel();
+      global.AudioSys.click();
+      if (c.on) this.selectStage(Math.min(c.idx, Road.TRACKS.length - 1));
+    },
+
+    refreshCareerLabel() {
+      const el = $('btn-career');
+      if (!el) return;
+      const c = Store.career();
+      el.textContent = !c.on ? 'CAREER: OFF'
+        : c.idx >= Road.TRACKS.length ? 'CAREER: COMPLETE'
+          : 'CAREER: TRACK ' + (c.idx + 1) + ' · P' + (c.slot + 1);
+      el.classList.toggle('primary', c.on);
     },
 
     beginCountdown() {
@@ -681,6 +701,9 @@
       this.startRun(true);
       this.showScreen('title');
       this.refreshRecords();
+      this.refreshCareerLabel();
+      const c = Store.career();
+      if (c.on) this.selectStage(Math.min(c.idx, Road.TRACKS.length - 1));
       global.AudioSys.duckMusic(false);
     },
 
@@ -711,6 +734,13 @@
         cleared: true,
       };
       this.newRecords = Store.submit(this.track.def.id, this.result);
+      /* career: the next circuit starts from our grid slot */
+      const c = Store.career();
+      if (c.on) {
+        c.slot = Math.min(this.place - 1, MAX_CARS - 1);
+        c.idx = this.stageIdx + 1;
+        Store.save();
+      }
       global.AudioSys.finish();
       global.AudioSys.duckMusic(true);
     },
@@ -754,11 +784,24 @@
         ['DAMAGE', String(r.damage || 0) + ' pts'],
         ['TOP SPEED', Math.round(r.topSpeed) + ' km/h'],
       ];
-      if (r.cleared) rows.splice(2, 0, ['TIME BONUS', '+' + fmtScore(r.timeBonus)]);
+      if (r.cleared) {
+        rows.splice(2, 0, ['TIME BONUS', '+' + fmtScore(r.timeBonus)]);
+        rows.push(['FINISH', 'P' + this.place + ' / ' + MAX_CARS]);
+      }
       $('result-stats').innerHTML = rows.map((row) =>
         '<div class="stat-row"><span>' + row[0] + '</span><b>' + row[1] + '</b></div>').join('');
 
-      $('btn-next').classList.toggle('hidden', !(r.cleared && this.stageIdx < Road.STAGES.length - 1));
+      const c = Store.career();
+      const nextEl = $('result-next');
+      if (c.on && r.cleared) {
+        nextEl.textContent = c.idx >= Road.TRACKS.length
+          ? 'CAREER COMPLETE · FINAL GRID P' + (c.slot + 1)
+          : 'NEXT: ' + Road.TRACKS[c.idx].name + ' · STARTING P' + (c.slot + 1);
+        nextEl.classList.remove('hidden');
+      } else {
+        nextEl.classList.add('hidden');
+      }
+      $('btn-next').classList.toggle('hidden', !(r.cleared && this.stageIdx < Road.TRACKS.length - 1));
       this.showScreen('results');
     },
 
@@ -828,7 +871,7 @@
       this.playerX = Math.sin(this.time * 0.4) * 0.22;
       const seg = Road.findSegment(this.track.segments, this.playerZ());
       this.bgOffset += seg.curve * 0.42 * dt * 60;
-      this.updateTraffic(dt);
+      this.updateRivals(dt);
       this.updateHazards(dt);
       global.AudioSys.setEngine(0.1, 0, 0.3, false, false);
     },
@@ -846,7 +889,7 @@
         elNum.classList.add('pop');
         global.AudioSys.beep(n === 0);
       }
-      this.updateTraffic(dt);
+      this.updateRivals(dt);
       this.updateHazards(dt);
       const rev = this.in.gas ? 0.55 + 0.3 * Math.sin(this.time * 28) : 0.08;
       global.AudioSys.setEngine(rev, this.in.gas ? 1 : 0, 0, false, true);
@@ -916,21 +959,16 @@
       }
       this.playerX = U.clamp(this.playerX, -2.2, 2.2);
 
-      /* move */
-      let newPos = this.position + this.speed * dt;
-      let wrapped = false;
-      if (newPos >= trackLength) { newPos -= trackLength; wrapped = true; }
-      this.position = newPos;
+      /* move: race distance is measured from the grid, position wraps the ring */
+      this.raceDist += this.speed * dt;
+      this.position = (this.startZ + this.raceDist) % trackLength;
       this.bgOffset += seg.curve * speedPct * dt * 60;
 
       /* checkpoints */
       this.checkCheckpoints();
 
-      /* lap / finish */
-      if (wrapped) {
-        this.lap++;
-        if (this.lap >= 1) { this.finishRun(); return; }
-      }
+      /* finish line */
+      if (this.raceDist >= this.finishDist) { this.finishRun(); return; }
 
       /* timer */
       this.timeLeft -= dt;
@@ -942,7 +980,7 @@
       }
 
       /* world */
-      this.updateTraffic(dt);
+      this.updateRivals(dt);
       this.updateHazards(dt);
       this.checkCollisions();
       this.checkNearMisses();
@@ -965,7 +1003,7 @@
       /* car rolls to a stop behind the results overlay */
       this.speed = Math.max(0, this.speed + DECEL * 3 * dt);
       this.position = U.increase(this.position, this.speed * dt, this.track.trackLength);
-      this.updateTraffic(dt);
+      this.updateRivals(dt);
       if (this.shakeT > 0) this.shakeT -= dt;
       global.AudioSys.setEngine(this.speed / MAX_SPEED, 0, this.speed / MAX_SPEED, false, this.speed > 100);
 
@@ -1004,39 +1042,63 @@
       if (mark) mark.classList.add('taken');
     },
 
-    updateTraffic(dt) {
+    updateRivals(dt) {
       const trackLength = this.track.trackLength;
       const n = this.track.segmentCount;
       const carsBySeg = this._carsBySeg || (this._carsBySeg = new Map());
       carsBySeg.clear();
-      const pz = this.playerZ();
+      const racing = this.state === STATE.RACING;
       for (let i = 0; i < this.cars.length; i++) {
         const car = this.cars[i];
-        /* target speed: own speed, matched to a slower car ahead in our lane */
-        let target = car.speed;
-        for (let j = 0; j < this.cars.length; j++) {
-          const other = this.cars[j];
-          if (other === car || Math.abs(other.offset - car.offset) > 0.3) continue;
-          const d = U.ringDelta(other.z, car.z, trackLength);
-          if (d > 0 && d < 12 * SEG && other.v < car.v) { target = other.v; break; }
+        if (racing && !car.finished) {
+          const seg = Road.findSegment(this.track.segments, car.z);
+          const surf = Road.SURFACES[seg.surface] || Road.SURFACES.asphalt;
+          let target = MAX_SPEED * car.skill * surf.cap;
+          /* ease off behind anyone slower directly ahead in our lane */
+          let aheadD = 1e9, aheadV = 0, hasHead = false;
+          for (let j = 0; j < this.cars.length; j++) {
+            const o = this.cars[j];
+            if (o === car || o.finished) continue;
+            const d = U.ringDelta(o.z, car.z, trackLength);
+            if (d > 0 && d < 10 * SEG && Math.abs(o.offset - car.offset) < 0.42 && d < aheadD) {
+              aheadD = d; aheadV = o.v; hasHead = true;
+            }
+          }
+          const pd = U.ringDelta(this.playerZ(), car.z, trackLength);
+          if (pd > 0 && pd < 10 * SEG && Math.abs(this.playerX - car.offset) < 0.42 && pd < aheadD) {
+            aheadD = pd; aheadV = this.speed; hasHead = true;
+          }
+          if (hasHead && aheadV < target) target = aheadV * 0.9;
+          car.v += U.clamp(target - car.v, -5200 * dt, 2600 * dt);
+          car.dist += car.v * dt;
+          /* rivals start behind the line: they must cover their grid gap too */
+          if (car.dist >= trackLength + car.off) {
+            car.finished = true;
+            car.finishTime = this.raceTime;
+          }
+          /* racing line: hug our grid column with a slow wander */
+          car.phase += dt * 0.7;
+          const line = (car.slot % 2 ? 0.33 : -0.33) + Math.sin(car.phase) * 0.06;
+          car.offset += U.clamp(line - car.offset, -1.4, 1.4) * dt * 1.6;
+          car.offset = U.clamp(car.offset, -0.45, 0.45);
         }
-        /* never join a two-lane pack ahead — hold back so a lane stays open */
-        const own = this._laneOf(car.offset);
-        const aheadLanes = this._windowLanes(car.z, car, 15);
-        if (aheadLanes.size === 2 && !aheadLanes.has(own)) target = 0;
-        car.v += U.clamp(target - car.v, -6000 * dt, 3000 * dt);
-        car.z = U.increase(car.z, car.v * dt, trackLength);
-        /* distance ahead around the ring; ringDelta would fold the far half of
-           the track into negative deltas and teleport far-ahead cars into view */
-        let fwd = car.z - pz;
-        if (fwd < 0) fwd += trackLength;
-        if (fwd > trackLength - 60 * SEG) this._respawnAhead(car);
+        car.z = U.increase(car.startZ + car.dist, 0, trackLength);
         const idx = Math.floor(car.z / SEG) % n;
         let arr = carsBySeg.get(idx);
         if (!arr) { arr = []; carsBySeg.set(idx, arr); }
         arr.push(car);
       }
       this.carsBySeg = carsBySeg;
+
+      /* live position: progress measured from the start line, so the grid
+         order holds during the countdown and overtakes count once racing */
+      const myProg = this.raceDist - this.gridOff;
+      let ahead = 0;
+      for (let i = 0; i < this.cars.length; i++) {
+        const r = this.cars[i];
+        if (r.finished || r.dist - r.off > myProg) ahead++;
+      }
+      this.place = 1 + ahead;
     },
 
     checkCollisions() {
@@ -1054,7 +1116,7 @@
           const car = arr[ci];
           const dz = U.ringDelta(car.z, pz, trackLength);
           if (dz > -SEG * 0.8 && dz < SEG * 2.2) {
-            const carW = Road.CAR_META[car.type].worldW / ROAD_WIDTH;
+            const carW = car.worldW / ROAD_WIDTH;
             if (U.overlap(this.playerX, PLAYER_W, car.offset, carW, 0.82)) {
               this.hitCar(car);
               return;
@@ -1131,17 +1193,19 @@
     },
 
     hitCar(car) {
-      this.speed *= 0.22;
+      /* racing contact: a bump, not a spin — the race keeps flowing */
+      this.speed *= 0.55;
       const dir = this.playerX >= car.offset ? 1 : -1;
-      this.playerX = U.clamp(this.playerX + dir * 0.22, -2.2, 2.2);
-      this.startSpin(-dir);
-      this.invulnT = 1.0;
+      this.playerX = U.clamp(this.playerX + dir * 0.18, -2.2, 2.2);
+      this.invulnT = 0.6;
       this._justHit = true;
       this.combo = 0;
-      global.AudioSys.crash(1);
-      this.shake(0.5, 15);
+      car.v *= 0.72;
+      car.offset = U.clamp(car.offset - dir * 0.12, -0.45, 0.45);
+      global.AudioSys.crash(0.7);
+      this.shake(0.4, 12);
       this.spawnSparks(dir);
-      this.popup('CRASH!', '#ff5a48', this.W / 2, this.H * 0.36, 40);
+      this.popup('CONTACT!', '#ffb14e', this.W / 2, this.H * 0.34, 34);
     },
 
     /* solid obstacle: stop dead and reset to the middle of the track */
@@ -1186,7 +1250,7 @@
         const ahead = dz > 0;
         if (car.wasAhead && !ahead && Math.abs(dz) < SEG * 4) {
           const lat = Math.abs(this.playerX - car.offset);
-          const carW = Road.CAR_META[car.type].worldW / ROAD_WIDTH;
+          const carW = car.worldW / ROAD_WIDTH;
           const hitDist = (PLAYER_W + carW) * 0.41;
           if (lat > hitDist && lat < NEAR_MISS_DIST + carW * 0.5) this.nearMiss();
         }
@@ -1334,6 +1398,7 @@
       Render.splats(ctx, this.splats, W, H);
 
       if (this.state !== STATE.TITLE) {
+        if (this.track.mini) Render.minimap(ctx, W, H, this);
         const pad = document.body.classList.contains('touch-device') ? 96 : 0;
         Render.gauge(ctx, W, H, speedPct, this.theme.accent, pad);
       }
@@ -1388,7 +1453,9 @@
         surfChip.classList.add('hidden');
       }
 
-      const pct = (this.position / this.track.trackLength) * 100;
+      $('hud-place').textContent = 'P' + this.place + '/' + MAX_CARS;
+
+      const pct = (this.raceDist / this.finishDist) * 100;
       $('progress-fill').style.width = pct + '%';
       $('progress-car').style.left = pct + '%';
     },

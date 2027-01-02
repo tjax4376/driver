@@ -191,7 +191,63 @@
     }
   }
 
-  const Render = { gauge, speedLines, vignette, particles, texts, splats };
+  /* --- minimap: top-down track outline with live car dots --- */
+  function minimap(ctx, W, H, game) {
+    const mini = game.track && game.track.mini;
+    if (!mini) return;
+    const size = Math.round(U.clamp(Math.min(W, H) * 0.24, 108, 176));
+    const pad = 12;
+    const x0 = 14, y0 = 92;
+    const iw = size - pad * 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 10, 16, 0.5)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, size, size, 10);
+    ctx.fill();
+    ctx.stroke();
+    const pts = mini.pts;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const x = x0 + pad + pts[i][0] * iw;
+      const y = y0 + pad + pts[i][1] * iw;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    /* start/finish tick */
+    const s0 = pts[0];
+    ctx.strokeStyle = '#f2f2f4';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + pad + s0[0] * iw - 5, y0 + pad + s0[1] * iw);
+    ctx.lineTo(x0 + pad + s0[0] * iw + 5, y0 + pad + s0[1] * iw);
+    ctx.stroke();
+    /* rivals, then the player on top */
+    for (const car of game.cars) {
+      const wp = game.worldPos(car.z, car.offset);
+      const uv = mini.toMini(wp[0], wp[1]);
+      ctx.fillStyle = car.colors[0];
+      ctx.beginPath();
+      ctx.arc(x0 + pad + uv[0] * iw, y0 + pad + uv[1] * iw, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const pw = game.worldPos(game.position, game.playerX);
+    const pu = mini.toMini(pw[0], pw[1]);
+    ctx.fillStyle = game.theme.accent;
+    ctx.beginPath();
+    ctx.arc(x0 + pad + pu[0] * iw, y0 + pad + pu[1] * iw, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const Render = { gauge, speedLines, vignette, particles, texts, splats, minimap };
 
   global.Render = Render;
   if (typeof module !== 'undefined' && module.exports) module.exports = Render;

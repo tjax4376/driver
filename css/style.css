@@ -294,6 +294,26 @@ html, body {
   letter-spacing: 0.08em;
 }
 
+#hud-place {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: var(--txt);
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+}
+
+#result-next {
+  margin-top: 8px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--acc2);
+  text-align: center;
+}
+
 #surface-chip {
   padding: 3px 12px;
   border-radius: 999px;

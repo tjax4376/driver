@@ -21,7 +21,7 @@
   let playerCar, playerTailMat, headlightPool;
   /* sprung-mass suspension state: heave/pitch/roll spring-dampers + wheel spin */
   const susp = { y: 0, vy: 0, pitch: 0, vp: 0, roll: 0, vr: 0, spin: 0, patches: new Float64Array(4), wheels: [] };
-  let trafficPool = [], weedPool = [], pedPool = [], botPool = [];
+  let rivalPool = [], weedPool = [], pedPool = [], botPool = [];
   let weather = null, spray = null;
   let theme = null, dark = false;
 
@@ -291,19 +291,6 @@
   }
 
   /* ------------------------------------------------------------- models */
-  function wheelPair(g, w, z1, z2, r) {
-    const geo = new T.CylinderGeometry(r, r, 150, 10);
-    geo.rotateZ(Math.PI / 2);
-    const mat = lambert(0x14151a);
-    const spots = [[-w, z1], [w, z1], [-w, z2], [w, z2]];
-    for (const [x, z] of spots) {
-      const m = new T.Mesh(geo, mat);
-      m.position.set(x, r, z);
-      m.castShadow = true;
-      g.add(m);
-    }
-  }
-
   function lights(g, w, z, y, tailMat) {
     const hl = new T.Mesh(new T.BoxGeometry(200, 90, 30), lambert(0x888888, { emissive: 0xfff3c0, emissiveIntensity: 1.2 }));
     hl.position.set(-w * 0.62, y, z); g.add(hl);
@@ -313,45 +300,45 @@
     const tl2 = tl.clone(); tl2.position.x = w * 0.6; g.add(tl2);
   }
 
-  function carModel(type, colors) {
+  /* the player's car shape in any livery; rivals reuse it with fixed wheels */
+  function raceCar(colors, withSusp) {
     const g = new T.Group();
     const body = lambert(new T.Color(colors[0]).getHex());
-    const trim = lambert(new T.Color(colors[1]).getHex());
+    const trim = lambert(new T.Color(colors[1] || colors[0]).getHex());
     const tail = lambert(0x551111, { emissive: 0xff2d2d, emissiveIntensity: 1.1 });
-    let w = 520;
-    if (type === 'van') {
-      const b = new T.Mesh(new T.BoxGeometry(1100, 430, 2500), body);
-      b.position.y = 430; b.castShadow = true; g.add(b);
-      const ws = new T.Mesh(new T.BoxGeometry(1000, 170, 40), lambert(0x18202c));
-      ws.position.set(0, 560, 1240); g.add(ws);
-      wheelPair(g, 540, 800, -800, 190);
-      w = 540;
-    } else if (type === 'truck') {
-      const cab = new T.Mesh(new T.BoxGeometry(1100, 400, 950), body);
-      cab.position.set(0, 420, 850); cab.castShadow = true; g.add(cab);
-      const trailer = new T.Mesh(new T.BoxGeometry(1160, 540, 2300), lambert(0xb9bcc4));
-      trailer.position.set(0, 500, -550); trailer.castShadow = true; g.add(trailer);
-      wheelPair(g, 560, 900, -300, 210);
-      const w2 = new T.Mesh(new T.CylinderGeometry(210, 210, 150, 10).rotateZ(Math.PI / 2), lambert(0x14151a));
-      w2.position.set(-560, 210, -900); g.add(w2);
-      const w3 = w2.clone(); w3.position.x = 560; g.add(w3);
-      w = 560;
-    } else if (type === 'sport') {
-      const b = new T.Mesh(new T.BoxGeometry(1050, 200, 2250), body);
-      b.position.y = 250; b.castShadow = true; g.add(b);
-      const cab = new T.Mesh(new T.BoxGeometry(820, 190, 950), lambert(0x101318));
-      cab.position.set(0, 440, -150); g.add(cab);
-      const sp = new T.Mesh(new T.BoxGeometry(1000, 36, 220), trim);
-      sp.position.set(0, 470, -1050); g.add(sp);
-      wheelPair(g, 520, 750, -750, 195);
-    } else {
-      const b = new T.Mesh(new T.BoxGeometry(1050, 250, 2300), body);
-      b.position.y = 290; b.castShadow = true; g.add(b);
-      const cab = new T.Mesh(new T.BoxGeometry(900, 230, 1150), lambert(0x101318));
-      cab.position.set(0, 520, -100); g.add(cab);
-      wheelPair(g, 520, 780, -780, 200);
+    const b = new T.Mesh(new T.BoxGeometry(1150, 260, 2500), body);
+    b.position.y = 300; b.castShadow = true; g.add(b);
+    const cab = new T.Mesh(new T.BoxGeometry(920, 240, 1150), lambert(0x101318));
+    cab.position.set(0, 540, -150); g.add(cab);
+    const sp = new T.Mesh(new T.BoxGeometry(1150, 36, 240), trim);
+    sp.position.set(0, 640, -1150); g.add(sp);
+    for (const sx of [-420, 420]) {
+      const strut = new T.Mesh(new T.BoxGeometry(60, 120, 60), trim);
+      strut.position.set(sx, 560, -1150); g.add(strut);
     }
-    lights(g, w, type === 'truck' ? 1330 : 1160, type === 'van' ? 300 : 320, tail);
+    /* wheels hang in groups so each can travel over its own road patch */
+    const wheelGeo = new T.CylinderGeometry(200, 200, 150, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = lambert(0x14151a);
+    for (const [x, z, front] of [[-575, 800, 1], [575, 800, 1], [-575, -800, 0], [575, -800, 0]]) {
+      if (withSusp) {
+        const wg = new T.Group();
+        const wm = new T.Mesh(wheelGeo, wheelMat);
+        wm.castShadow = true;
+        wg.add(wm);
+        wg.position.set(x, 200, z);
+        wg.userData = { x, z, front };
+        g.add(wg);
+        susp.wheels.push(wg);
+      } else {
+        const wm = new T.Mesh(wheelGeo, wheelMat);
+        wm.position.set(x, 200, z);
+        wm.castShadow = true;
+        g.add(wm);
+      }
+    }
+    lights(g, 575, 1250, 330, tail);
+    g.userData.tail = tail;
     return g;
   }
 
@@ -436,34 +423,8 @@
   }
 
   function playerModel() {
-    const g = new T.Group();
-    const body = lambert(0xd92b2b);
-    const b = new T.Mesh(new T.BoxGeometry(1150, 260, 2500), body);
-    b.position.y = 300; b.castShadow = true; g.add(b);
-    const cab = new T.Mesh(new T.BoxGeometry(920, 240, 1150), lambert(0x101318));
-    cab.position.set(0, 540, -150); g.add(cab);
-    const sp = new T.Mesh(new T.BoxGeometry(1150, 36, 240), lambert(0x8f1d1d));
-    sp.position.set(0, 640, -1150); g.add(sp);
-    for (const sx of [-420, 420]) {
-      const strut = new T.Mesh(new T.BoxGeometry(60, 120, 60), lambert(0x8f1d1d));
-      strut.position.set(sx, 560, -1150); g.add(strut);
-    }
-    /* wheels hang in groups so each can travel over its own road patch */
-    const wheelGeo = new T.CylinderGeometry(200, 200, 150, 10);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const wheelMat = lambert(0x14151a);
-    for (const [x, z, front] of [[-575, 800, 1], [575, 800, 1], [-575, -800, 0], [575, -800, 0]]) {
-      const wg = new T.Group();
-      const wm = new T.Mesh(wheelGeo, wheelMat);
-      wm.castShadow = true;
-      wg.add(wm);
-      wg.position.set(x, 200, z);
-      wg.userData = { x, z, front };
-      g.add(wg);
-      susp.wheels.push(wg);
-    }
-    playerTailMat = lambert(0x661111, { emissive: 0xff2d2d, emissiveIntensity: 1.2 });
-    lights(g, 575, 1250, 330, playerTailMat);
+    const g = raceCar(['#d92b2b', '#8f1d1d'], true);
+    playerTailMat = g.userData.tail;
     headlightPool = new T.Mesh(new T.PlaneGeometry(2400, 8000),
       new T.MeshBasicMaterial({
         map: glowTex('#fff3c0'), transparent: true, opacity: 0.3,
@@ -610,7 +571,7 @@
       const c = worldGroup.children.pop();
       disposeGroup(c);
     }
-    trafficPool = []; weedPool = []; pedPool = []; botPool = [];
+    rivalPool = []; weedPool = []; pedPool = []; botPool = [];
     weather = null;
 
     buildSky();
@@ -876,9 +837,9 @@
 
   function buildEntities(game) {
     for (const car of game.cars) {
-      const g = carModel(car.type, Sprites.CAR_COLORS[car.colorIdx]);
+      const g = raceCar(car.colors, false);
       worldGroup.add(g);
-      trafficPool.push(g);
+      rivalPool.push(g);
     }
     for (let i = 0; i < game.weeds.length; i++) {
       const g = weedModel();
@@ -1075,7 +1036,15 @@
     const carArc = game.position + CAR_Z;
     const bounce = Math.sin(game.time * 26) * speedPct * 2.2;
     let camP, lookP, camH;
-    if (cockpitView) {
+    /* grid cam: slow orbit around the lineup while the countdown runs */
+    const gridCam = game.state === game.STATE.COUNTDOWN && game.cars.length > 0;
+    if (gridCam) {
+      const gp = worldAt(track, carArc, game.playerX * RW);
+      const a = game.time * 0.22;
+      camP = { x: gp.x + Math.sin(a) * 10500, y: gp.y + 4600, z: gp.z + Math.cos(a) * 10500 };
+      lookP = gp;
+      camH = 0;
+    } else if (cockpitView) {
       camP = worldAt(track, carArc, game.playerX * RW);
       camH = COCKPIT_H;
       lookP = worldAt(track, carArc + 9000, game.playerX * RW);
@@ -1102,8 +1071,8 @@
     if (roll) camera.rotateZ(roll);
 
     /* --- player car / cockpit --- */
-    playerCar.visible = !cockpitView;
-    cockpit.visible = cockpitView;
+    playerCar.visible = !cockpitView || gridCam;
+    cockpit.visible = cockpitView && !gridCam;
     /* 4-wheel spring-damper suspension: each wheel rides its own road patch;
        the sprung body integrates heave/pitch/roll toward the patch averages,
        with dive under braking, squat on power and lean in corners on top */
@@ -1150,10 +1119,10 @@
     cockpit.rotation.set(-susp.pitch * 0.7, 0, -susp.roll * 0.7);
     if (cockpitView) updateCockpit(game.steerSmooth, bounce);
 
-    /* --- traffic --- */
-    for (let i = 0; i < trafficPool.length; i++) {
+    /* --- rivals --- */
+    for (let i = 0; i < rivalPool.length; i++) {
       const car = game.cars[i];
-      const g = trafficPool[i];
+      const g = rivalPool[i];
       if (!car) { g.visible = false; continue; }
       const p = worldAt(track, car.z, car.offset * RW);
       g.position.set(p.x, p.y, p.z);

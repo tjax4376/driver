@@ -39,13 +39,16 @@
     banner:      { worldW: 5800 },
   };
 
-  /* Traffic vehicle dims + lane offsets */
-  const CAR_META = {
-    sedan: { worldW: 1100 },
-    sport: { worldW: 1120 },
-    van:   { worldW: 1220 },
-    truck: { worldW: 1380 },
-  };
+  /* Rival fleet liveries: same car shape as the player, different colours */
+  const RIVAL_COLORS = [
+    ['#2b6bd9', '#173f86'],
+    ['#2ba05a', '#175c34'],
+    ['#e0b23a', '#8f6d1d'],
+    ['#8a4fd9', '#532a86'],
+    ['#e07a2b', '#8f4717'],
+    ['#2bb8c9', '#17707c'],
+    ['#d94f8a', '#86294f'],
+  ];
   const PLAYER_WORLD_W = 1150;
   const LANES_X = [-0.62, 0, 0.62]; /* lane centers in road-half-width units */
 
@@ -147,148 +150,171 @@
     },
   };
 
-  /* ---------------------------------------------------------------- stages */
-  const STAGES = [
+  /* ------------------------------------------------------------ circuit series */
+  const TRACKS = [
     {
-      id: 'coast',
-      name: 'COASTLINE',
-      sub: 'Palm-lined sweeps & gentle crests',
+      id: 'brands',
+      name: 'BRANDS HATCH',
+      sub: 'Short, twisty & flat-out drags',
       difficulty: 1,
-      seed: 20260101,
+      seed: 1926,
+      lengthScale: 1.0,
       timeStart: 60,
       timeBonus: 25,
-      traffic: { count: 12, speed: [0.38, 0.58] },
-      hazards: { weeds: 7 },
-      /* one patch material per track: coast sand, desert sand, snow, mud */
+      hazards: { weeds: 6 },
       surfaceZones: [[0.30, 0.38, 'sand'], [0.62, 0.70, 'sand'], [0.86, 0.92, 'sand']],
       theme: THEMES.coast,
       layout(api) {
-        const { addStraight, addCurve, addSCurves, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
-        addStraight(L.SHORT);
-        addLowRollingHills(25, 20);
-        addSCurves();
-        addCurve(40, C.MEDIUM, 0);
-        addStraight(20);
-        addCurve(40, -C.MEDIUM, 20);
-        addLowRollingHills(20, 15);
-        addSCurves();
+        const { addStraight, addCurve, addSCurves, addChicane, addLowRollingHills, addDownhillToEnd, CURVE: C } = api;
         addStraight(15);
-        addDownhillToEnd(25);
+        addCurve(20, C.HARD, 0);
+        addSCurves();
+        addCurve(25, -C.HARD, 10);
+        addStraight(15);
+        addChicane();
+        addCurve(30, C.MEDIUM, -10);
+        addLowRollingHills(20, 15);
+        addCurve(25, -C.HARD, 0);
+        addStraight(10);
+        addDownhillToEnd(20);
       },
     },
     {
-      id: 'canyon',
-      name: 'CANYON RUSH',
-      sub: 'Hairpins, chicanes & mesa jumps',
+      id: 'silverstone',
+      name: 'SILVERSTONE',
+      sub: 'Fast flowers & long sweepers',
       difficulty: 2,
-      seed: 95271,
-      timeStart: 55,
-      timeBonus: 22,
-      traffic: { count: 16, speed: [0.45, 0.65] },
+      seed: 54321,
+      lengthScale: 1.25,
+      timeStart: 68,
+      timeBonus: 24,
       hazards: { peds: 5 },
       surfaceZones: [[0.22, 0.32, 'sand'], [0.48, 0.57, 'sand'], [0.70, 0.80, 'sand']],
       theme: THEMES.canyon,
       layout(api) {
-        const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
-        addStraight(20);
-        addCurve(30, -C.HARD, 0);
+        const { addStraight, addCurve, addChicane, addLowRollingHills, addDownhillToEnd, CURVE: C } = api;
+        addStraight(40);
+        addCurve(30, C.MEDIUM, 0);
+        addStraight(30);
+        addCurve(35, -C.MEDIUM, 10);
+        addLowRollingHills(20, 18);
+        addCurve(40, C.HARD, 0);
+        addStraight(25);
         addChicane();
-        addHills(30, 40);
-        addCurve(35, C.HARD, 20);
-        addStraight(15);
-        addCurve(30, -C.HARD, -20);
-        addChicane();
-        addCurve(40, C.MEDIUM, 0);
-        addLowRollingHills(20, 25);
-        addCurve(30, -C.HARD, 0);
+        addCurve(30, -C.MEDIUM, -10);
         addStraight(20);
         addDownhillToEnd(20);
       },
     },
     {
-      id: 'city',
-      name: 'NEON CITY',
-      sub: 'Straights, chicanes & night air',
+      id: 'monza',
+      name: 'MONZA',
+      sub: 'Temple of speed: straights & chicanes',
       difficulty: 3,
       seed: 31415926,
-      timeStart: 50,
-      timeBonus: 20,
-      traffic: { count: 20, speed: [0.50, 0.72] },
+      lengthScale: 1.5,
+      timeStart: 76,
+      timeBonus: 22,
       hazards: { bots: 6 },
       surfaceZones: [],
       theme: THEMES.city,
       layout(api) {
-        const { addStraight, addCurve, addHills, addSCurves, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
-        addStraight(40);
-        addCurve(30, C.MEDIUM, 0);
-        addSCurves();
-        addStraight(30);
-        addHills(25, 50);
-        addCurve(35, -C.HARD, -30);
-        addStraight(25);
+        const { addStraight, addCurve, addHills, addChicane, addDownhillToEnd, CURVE: C } = api;
+        addStraight(60);
         addChicane();
-        addCurve(40, C.MEDIUM, 20);
+        addStraight(45);
+        addCurve(25, C.MEDIUM, 0);
+        addChicane();
+        addStraight(50);
+        addHills(20, 25);
+        addCurve(30, -C.MEDIUM, -15);
+        addChicane();
         addStraight(35);
-        addLowRollingHills(25, 20);
-        addCurve(30, -C.MEDIUM, 0);
-        addStraight(20);
         addDownhillToEnd(25);
       },
     },
     {
-      id: 'frost',
-      name: 'FROSTLINE',
-      sub: 'Snow sweeps & frozen crests',
+      id: 'spa',
+      name: 'SPA-FRANCORCHAMPS',
+      sub: 'Eau Rouge climb & Ardennes sweeps',
       difficulty: 4,
       seed: 2718281,
-      timeStart: 48,
-      timeBonus: 18,
-      traffic: { count: 18, speed: [0.50, 0.70] },
+      lengthScale: 1.75,
+      timeStart: 84,
+      timeBonus: 20,
       hazards: { weeds: 5, bots: 5 },
       surfaceZones: [[0.16, 0.52, 'snow'], [0.60, 0.84, 'snow']],
       theme: THEMES.frost,
       layout(api) {
-        const { addStraight, addCurve, addSCurves, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
-        addStraight(30);
-        addCurve(45, C.MEDIUM, 10);
-        addLowRollingHills(25, 18);
+        const { addStraight, addCurve, addSCurves, addHills, addChicane, addDownhillToEnd, CURVE: C } = api;
+        addStraight(35);
+        addHills(30, 55);
+        addCurve(30, -C.MEDIUM, -20);
         addSCurves();
-        addCurve(35, -C.MEDIUM, -15);
-        addStraight(25);
-        addHills(25, 30);
-        addCurve(40, C.MEDIUM, 0);
+        addStraight(40);
+        addHills(25, 40);
+        addCurve(35, C.HARD, 15);
         addChicane();
-        addStraight(20);
-        addDownhillToEnd(20);
+        addCurve(30, -C.HARD, -15);
+        addStraight(25);
+        addDownhillToEnd(25);
       },
     },
     {
-      id: 'inferno',
-      name: 'MAGMA RIDGE',
-      sub: 'Chicanes, jumps & the final climb',
+      id: 'suzuka',
+      name: 'SUZUKA',
+      sub: 'Esses, figure-eight & the downhill dash',
       difficulty: 5,
       seed: 1618033,
-      timeStart: 45,
-      timeBonus: 16,
-      traffic: { count: 22, speed: [0.55, 0.75] },
+      lengthScale: 2.0,
+      timeStart: 92,
+      timeBonus: 18,
       hazards: { weeds: 4, peds: 4, bots: 7 },
       surfaceZones: [[0.25, 0.35, 'mud'], [0.45, 0.52, 'mud'], [0.65, 0.72, 'mud'], [0.80, 0.88, 'mud']],
       theme: THEMES.inferno,
       layout(api) {
-        const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
+        const { addStraight, addCurve, addSCurves, addChicane, addDownhillToEnd, CURVE: C } = api;
+        addStraight(25);
+        addSCurves();
+        addSCurves();
+        addCurve(30, C.HARD, 10);
         addStraight(20);
-        addCurve(25, -C.HARD, 0);
+        addSCurves();
+        addCurve(25, -C.HARD, -10);
         addChicane();
-        addHills(30, 45);
-        addCurve(30, C.HARD, 25);
-        addStraight(15);
-        addCurve(25, -C.HARD, -25);
-        addChicane();
-        addCurve(35, C.HARD, 0);
-        addLowRollingHills(20, 30);
-        addCurve(30, -C.HARD, 0);
+        addSCurves();
         addStraight(15);
         addDownhillToEnd(20);
+      },
+    },
+    {
+      id: 'ring',
+      name: 'NÜRBURGRING',
+      sub: 'The Green Hell: everything, twice as long',
+      difficulty: 6,
+      seed: 8675309,
+      lengthScale: 2.25,
+      timeStart: 100,
+      timeBonus: 16,
+      hazards: { weeds: 4, peds: 4, bots: 7 },
+      surfaceZones: [[0.30, 0.38, 'sand'], [0.62, 0.70, 'sand'], [0.86, 0.92, 'sand']],
+      theme: THEMES.coast,
+      layout(api) {
+        const { addStraight, addCurve, addSCurves, addHills, addChicane, addDownhillToEnd, CURVE: C } = api;
+        addStraight(30);
+        addCurve(25, -C.HARD, 15);
+        addSCurves();
+        addHills(30, 50);
+        addCurve(30, C.HARD, -20);
+        addChicane();
+        addStraight(25);
+        addCurve(35, -C.MEDIUM, 10);
+        addSCurves();
+        addHills(25, 35);
+        addCurve(30, C.HARD, 0);
+        addChicane();
+        addStraight(20);
+        addDownhillToEnd(25);
       },
     },
   ];
@@ -324,30 +350,37 @@
       for (n = 0; n < leave; n++) addSegment(U.easeInOut(curve, 0, n / leave), U.easeInOut(startY, endY, (enter + hold + n) / total));
     }
 
+    /* lengthScale stretches every piece so later circuits run longer */
+    const k = def.lengthScale || 1;
+    const sN = (v) => Math.max(4, Math.round(v * k));
     const api = {
       LENS, CURVE, HILL,
-      addStraight(num) { addRoad(num, num, num, 0, 0); },
-      addCurve(num, curve, y) { addRoad(num, num, num, curve, y); },
+      addStraight(num) { const m = sN(num); addRoad(m, m, m, 0, 0); },
+      addCurve(num, curve, y) { const m = sN(num); addRoad(m, m, m, curve, y); },
       addHills(num, height) {
-        addRoad(num, num, num, 0, height);
-        addRoad(num, num, num, 0, -height);
+        const m = sN(num);
+        addRoad(m, m, m, 0, height);
+        addRoad(m, m, m, 0, -height);
       },
       addLowRollingHills(num, height) {
-        addRoad(num, num, num, 0, height / 2);
-        addRoad(num, num, num, 0, -height);
-        addRoad(num, num, num, 0, height / 2);
+        const m = sN(num);
+        addRoad(m, m, m, 0, height / 2);
+        addRoad(m, m, m, 0, -height);
+        addRoad(m, m, m, 0, height / 2);
       },
       addSCurves() {
-        addRoad(30, 30, 30, -CURVE.EASY, 0);
-        addRoad(30, 30, 30, CURVE.MEDIUM, HILL.LOW);
-        addRoad(30, 30, 30, CURVE.EASY, -HILL.LOW);
-        addRoad(30, 30, 30, -CURVE.EASY, 0);
+        const a = sN(30);
+        addRoad(a, a, a, -CURVE.EASY, 0);
+        addRoad(a, a, a, CURVE.MEDIUM, HILL.LOW);
+        addRoad(a, a, a, CURVE.EASY, -HILL.LOW);
+        addRoad(a, a, a, -CURVE.EASY, 0);
       },
       addChicane() {
-        addRoad(20, 20, 20, -CURVE.HARD, 0);
-        addRoad(20, 20, 20, CURVE.HARD, 0);
-        addRoad(20, 20, 20, -4, 0);
-        addRoad(20, 20, 20, 4, 0);
+        const a = sN(20);
+        addRoad(a, a, a, -CURVE.HARD, 0);
+        addRoad(a, a, a, CURVE.HARD, 0);
+        addRoad(a, a, a, -4, 0);
+        addRoad(a, a, a, 4, 0);
       },
       addDownhillToEnd(num) { addRoad(num, num, num, 0, -lastY() / SEGMENT_LENGTH); },
     };
@@ -435,6 +468,26 @@
     }
     center[n] = { x: cx, y: segs[n - 1].p2.world.y, z: cz, h: ch };
 
+    /* minimap: normalized top-down outline of the centerline (y flipped so
+       +z world runs up the map) plus a world→map mapping for the dot markers */
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (let j = 0; j <= n; j += 2) {
+      const c = center[j];
+      if (c.x < minX) minX = c.x;
+      if (c.x > maxX) maxX = c.x;
+      if (c.z < minZ) minZ = c.z;
+      if (c.z > maxZ) maxZ = c.z;
+    }
+    const mw = maxX - minX || 1, mh = maxZ - minZ || 1;
+    const mpts = [];
+    for (let j = 0; j <= n; j += 2) {
+      mpts.push([(center[j].x - minX) / mw, 1 - (center[j].z - minZ) / mh]);
+    }
+    const mini = {
+      pts: mpts,
+      toMini(x, z) { return [(x - minX) / mw, 1 - (z - minZ) / mh]; },
+    };
+
     return {
       def,
       theme: def.theme,
@@ -443,6 +496,7 @@
       segmentCount: n,
       checkpoints,
       center,
+      mini,
     };
   }
 
@@ -453,8 +507,8 @@
 
   const Road = {
     SEGMENT_LENGTH, RUMBLE_LENGTH, ROAD_WIDTH, LENS, CURVE, HILL,
-    SPRITE_META, CAR_META, PLAYER_WORLD_W, LANES_X, SURFACES,
-    THEMES, STAGES, buildStage, findSegment,
+    SPRITE_META, PLAYER_WORLD_W, LANES_X, SURFACES,
+    THEMES, TRACKS, RIVAL_COLORS, buildStage, findSegment,
   };
 
   global.Road = Road;
