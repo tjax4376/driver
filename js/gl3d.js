@@ -19,6 +19,8 @@
   let renderer, scene, camera, hemi, sun, skyPivot, worldGroup;
   let cockpit, cockpitAccent, cockpitWheel, cockpitArms = [];
   let playerCar, playerTailMat, headlightPool;
+  /* sprung-mass suspension state: heave/pitch/roll spring-dampers + wheel spin */
+  const susp = { y: 0, vy: 0, pitch: 0, vp: 0, roll: 0, vr: 0, spin: 0, patches: new Float64Array(4), wheels: [] };
   let trafficPool = [], weedPool = [], pedPool = [], botPool = [];
   let weather = null, spray = null;
   let theme = null, dark = false;
@@ -442,7 +444,20 @@
       const strut = new T.Mesh(new T.BoxGeometry(60, 120, 60), lambert(0x8f1d1d));
       strut.position.set(sx, 560, -1150); g.add(strut);
     }
-    wheelPair(g, 575, 800, -800, 200);
+    /* wheels hang in groups so each can travel over its own road patch */
+    const wheelGeo = new T.CylinderGeometry(200, 200, 150, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = lambert(0x14151a);
+    for (const [x, z, front] of [[-575, 800, 1], [575, 800, 1], [-575, -800, 0], [575, -800, 0]]) {
+      const wg = new T.Group();
+      const wm = new T.Mesh(wheelGeo, wheelMat);
+      wm.castShadow = true;
+      wg.add(wm);
+      wg.position.set(x, 200, z);
+      wg.userData = { x, z, front };
+      g.add(wg);
+      susp.wheels.push(wg);
+    }
     playerTailMat = lambert(0x661111, { emissive: 0xff2d2d, emissiveIntensity: 1.2 });
     lights(g, 575, 1250, 330, playerTailMat);
     headlightPool = new T.Mesh(new T.PlaneGeometry(2400, 8000),
@@ -1082,15 +1097,51 @@
     /* --- player car / cockpit --- */
     playerCar.visible = !cockpitView;
     cockpit.visible = cockpitView;
-    if (!cockpitView) {
-      const p = worldAt(track, carArc, game.playerX * RW);
-      playerCar.position.set(p.x, p.y + bounce * 6, p.z);
-      playerCar.rotation.y = p.h + spinRot;
-      playerCar.rotation.z = -game.steerSmooth * 0.05;
-      playerTailMat.emissiveIntensity = game.braking ? 2.6 : 1.2;
-    } else {
-      updateCockpit(game.steerSmooth, bounce);
+    /* 4-wheel spring-damper suspension: each wheel rides its own road patch;
+       the sprung body integrates heave/pitch/roll toward the patch averages,
+       with dive under braking, squat on power and lean in corners on top */
+    const p = worldAt(track, carArc, game.playerX * RW);
+    for (let i = 0; i < 4; i++) {
+      const w = susp.wheels[i];
+      susp.patches[i] = worldAt(track, carArc + w.userData.z, game.playerX * RW + w.userData.x).y;
     }
+    const frontAvg = (susp.patches[0] + susp.patches[1]) / 2;
+    const rearAvg = (susp.patches[2] + susp.patches[3]) / 2;
+    const leftAvg = (susp.patches[0] + susp.patches[2]) / 2;
+    const rightAvg = (susp.patches[1] + susp.patches[3]) / 2;
+    const spdPct = game.speed / MAX_SPEED;
+    const yT = (frontAvg + rearAvg) / 2 - p.y;
+    const pitchT = Math.atan2(frontAvg - rearAvg, 1600) +
+      (game.in.brake && game.speed > 200 ? 0.05 : 0) - (game.in.gas && spdPct > 0.1 ? 0.018 : 0);
+    const rollT = Math.atan2(leftAvg - rightAvg, 1150) + game.steerSmooth * spdPct * 0.04;
+    susp.vy += ((yT - susp.y) * 160 - susp.vy * 22) * dt;
+    susp.vp += ((pitchT - susp.pitch) * 120 - susp.vp * 20) * dt;
+    susp.vr += ((rollT - susp.roll) * 140 - susp.vr * 21) * dt;
+    susp.y += susp.vy * dt;
+    susp.pitch += susp.vp * dt;
+    susp.roll += susp.vr * dt;
+    susp.spin += (game.speed / 200) * dt;
+    const sinP = Math.sin(-susp.pitch), cosP = Math.cos(-susp.pitch);
+    const sinR = Math.sin(-susp.roll), cosR = Math.cos(-susp.roll);
+    for (let i = 0; i < 4; i++) {
+      const w = susp.wheels[i], u = w.userData;
+      /* exact wheel placement: invert the body rotation so the wheel bottom
+         lands on its own road patch (small-angle travel sinks on steep slopes) */
+      const dyw = susp.patches[i] - p.y - susp.y + 200;
+      const ly = ((dyw - u.x * sinR) / cosR + u.z * sinP) / cosP;
+      w.position.y = U.clamp(ly, 60, 460);
+      w.children[0].rotation.x = susp.spin;
+      w.rotation.y = u.front ? game.steerSmooth * 0.32 : 0;
+    }
+    playerCar.position.set(p.x, p.y + susp.y, p.z);
+    /* negative signs: +pitch means nose-up slope, +roll means left-high,
+       but three.js rotation.x/.z positive tips the opposite way */
+    playerCar.rotation.order = 'YXZ';
+    playerCar.rotation.set(-susp.pitch, p.h + spinRot, -susp.roll);
+    playerTailMat.emissiveIntensity = game.braking ? 2.6 : 1.2;
+    /* driver feels the suspension: cockpit tilts with body heave/pitch/roll */
+    cockpit.rotation.set(-susp.pitch * 0.7, 0, -susp.roll * 0.7);
+    if (cockpitView) updateCockpit(game.steerSmooth, bounce);
 
     /* --- traffic --- */
     for (let i = 0; i < trafficPool.length; i++) {

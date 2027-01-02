@@ -879,7 +879,9 @@
       const off = Math.abs(this.playerX) - 1;
       if (off > 0) {
         const depth = Math.min(1, off / 1.2);
-        this.speed -= MAX_SPEED * (0.10 + 0.30 * depth) * dt;
+        /* drag must stay under throttle accel (0.20) or the car stalls dead
+           deep off-track and the clock runs out while it cannot move */
+        this.speed -= MAX_SPEED * (0.07 + 0.11 * depth) * dt;
         const cap = MAX_SPEED * U.clamp(0.92 - off * 0.48, 0.28, 0.92);
         if (this.speed > cap) this.speed += (cap - this.speed) * Math.min(1, dt * 3);
       }
