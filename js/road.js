@@ -49,6 +49,16 @@
   const PLAYER_WORLD_W = 1150;
   const LANES_X = [-0.62, 0, 0.62]; /* lane centers in road-half-width units */
 
+  /* Road surface types. grip scales steering authority, cap limits top speed,
+     drag bleeds speed continuously, pull is rut torque (mud), shake is the
+     constant camera rattle, spray is the wheel-spray particle tint. */
+  const SURFACES = {
+    asphalt: { grip: 1.00, cap: 1.00, drag: 0.00, pull: 0.00, shake: 0.0, spray: null,        label: '' },
+    snow:    { grip: 0.62, cap: 0.78, drag: 0.10, pull: 0.00, shake: 2.0, spray: '#eaf6ff',   label: 'SNOW' },
+    gravel:  { grip: 0.80, cap: 0.86, drag: 0.16, pull: 0.05, shake: 3.5, spray: '#b09a6a',   label: 'GRAVEL' },
+    mud:     { grip: 0.50, cap: 0.62, drag: 0.30, pull: 0.22, shake: 4.5, spray: '#6a4a32',   label: 'MUD' },
+  };
+
   /* ---------------------------------------------------------------- themes */
   const THEMES = {
     coast: {
@@ -150,6 +160,7 @@
       timeBonus: 25,
       traffic: { count: 12, speed: [0.38, 0.58] },
       hazards: { weeds: 7 },
+      surfaceZones: [[0.30, 0.38, 'gravel'], [0.62, 0.68, 'mud'], [0.86, 0.92, 'gravel']],
       theme: THEMES.coast,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -175,6 +186,7 @@
       timeBonus: 22,
       traffic: { count: 16, speed: [0.45, 0.65] },
       hazards: { peds: 5 },
+      surfaceZones: [[0.22, 0.32, 'gravel'], [0.48, 0.55, 'mud'], [0.70, 0.80, 'gravel']],
       theme: THEMES.canyon,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -203,6 +215,7 @@
       timeBonus: 20,
       traffic: { count: 20, speed: [0.50, 0.72] },
       hazards: { bots: 6 },
+      surfaceZones: [],
       theme: THEMES.city,
       layout(api) {
         const { addStraight, addCurve, addHills, addSCurves, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -232,6 +245,7 @@
       timeBonus: 18,
       traffic: { count: 18, speed: [0.50, 0.70] },
       hazards: { weeds: 5, bots: 5 },
+      surfaceZones: [[0.16, 0.52, 'snow'], [0.52, 0.60, 'gravel'], [0.60, 0.84, 'snow'], [0.84, 0.92, 'gravel']],
       theme: THEMES.frost,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -258,6 +272,7 @@
       timeBonus: 16,
       traffic: { count: 22, speed: [0.55, 0.75] },
       hazards: { weeds: 4, peds: 4, bots: 7 },
+      surfaceZones: [[0.25, 0.35, 'gravel'], [0.45, 0.52, 'mud'], [0.65, 0.72, 'gravel'], [0.80, 0.88, 'mud']],
       theme: THEMES.inferno,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -392,12 +407,31 @@
       }
     }
 
-    /* per-segment alternating colors */
+    /* per-segment alternating colors + surface type */
     const light = def.theme.colors.light;
     const dark = def.theme.colors.dark;
     for (let j = 0; j < n; j++) {
       segs[j].color = (Math.floor(j / RUMBLE_LENGTH) % 2) ? dark : light;
+      segs[j].surface = 'asphalt';
     }
+    (def.surfaceZones || []).forEach((zone) => {
+      const a = Math.max(0, Math.floor(zone[0] * n));
+      const b = Math.min(n, Math.ceil(zone[1] * n));
+      for (let j = a; j < b; j++) segs[j].surface = zone[2];
+    });
+
+    /* true-3D centerline: integrate each segment's curve into heading so the
+       road exists as a real 3D polyline for the WebGL renderer. Physics keeps
+       using arc-length positions; this is view-only. */
+    const center = new Array(n + 1);
+    let cx = 0, cz = 0, ch = 0;
+    for (let j = 0; j < n; j++) {
+      center[j] = { x: cx, y: segs[j].p1.world.y, z: cz, h: ch };
+      ch += segs[j].curve * 0.0032;
+      cx += Math.sin(ch) * SEGMENT_LENGTH;
+      cz += Math.cos(ch) * SEGMENT_LENGTH;
+    }
+    center[n] = { x: cx, y: segs[n - 1].p2.world.y, z: cz, h: ch };
 
     return {
       def,
@@ -406,6 +440,7 @@
       trackLength: n * SEGMENT_LENGTH,
       segmentCount: n,
       checkpoints,
+      center,
     };
   }
 
@@ -416,7 +451,7 @@
 
   const Road = {
     SEGMENT_LENGTH, RUMBLE_LENGTH, ROAD_WIDTH, LENS, CURVE, HILL,
-    SPRITE_META, CAR_META, PLAYER_WORLD_W, LANES_X,
+    SPRITE_META, CAR_META, PLAYER_WORLD_W, LANES_X, SURFACES,
     THEMES, STAGES, buildStage, findSegment,
   };
 

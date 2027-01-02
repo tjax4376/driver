@@ -11,6 +11,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
+<canvas id="overlay"></canvas>
 
 <!-- ============ HUD ============ -->
 <div id="hud" class="hidden">
@@ -22,6 +23,7 @@
     <div class="hud-mid">
       <span id="hud-stage"></span>
       <span id="combo-chip" class="hidden"></span>
+      <span id="surface-chip" class="hidden"></span>
     </div>
     <div class="hud-score">
       <span class="hud-label">SCORE</span>
@@ -109,6 +111,8 @@
 <script src="js/sprites.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/render.js"></script>
+<script src="js/vendor/three.min.js"></script>
+<script src="js/gl3d.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@
 
   const U = global.Util;
   const Road = global.Road;
+  const Render = global.Render;
 
   /* ------------------------------------------------------------ constants */
   const SEG = Road.SEGMENT_LENGTH;
@@ -14,8 +15,6 @@
   const CAMERA_HEIGHT = 1150;
   const CAMERA_DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
   const PLAYER_Z = CAMERA_HEIGHT * CAMERA_DEPTH;
-  const DRAW_DISTANCE = 240;
-  const FOG_DENSITY = 4.2;
 
   const MAX_SPEED = SEG * 60;            /* 12000 u/s ≈ 296 km/h */
   const ACCEL = MAX_SPEED / 3.6;
@@ -80,7 +79,9 @@
     /* ------------------------------------------------------------- setup */
     init() {
       this.canvas = $('game');
-      this.ctx = this.canvas.getContext('2d', { alpha: false });
+      this.overlay = $('overlay');
+      this.ctx = this.overlay.getContext('2d');
+      Render3D.init(this.canvas);
 
       const settings = Store.settings();
       global.AudioSys.musicOn = settings.music !== false;
@@ -128,6 +129,9 @@
       this.H = global.innerHeight;
       this.canvas.width = Math.round(this.W * this.dpr);
       this.canvas.height = Math.round(this.H * this.dpr);
+      this.overlay.width = this.canvas.width;
+      this.overlay.height = this.canvas.height;
+      Render3D.resize(this.W, this.H);
     },
 
     ensureTrack(stageIdx) {
@@ -136,7 +140,6 @@
       this.stageIdx = stageIdx;
       this.track = Road.buildStage(def);
       this.theme = this.track.theme;
-      this.spriteSet = global.Sprites.buildTheme(this.theme);
       global.AudioSys.setStageMusic(this.theme.music);
     },
 
@@ -146,7 +149,9 @@
       this.position = 0;
       this.playerX = 0;
       this.speed = 0;
-      this.cameraY = CAMERA_HEIGHT;
+      this.surface = 'asphalt';
+      this.surf = Road.SURFACES.asphalt;
+      this.braking = false;
       this.lap = 0;
       this.timeLeft = def.timeStart;
       this.raceTime = 0;
@@ -797,6 +802,7 @@
       this.lastT = now;
       if (!(dt > 0)) dt = 0.0001;
       if (dt > 0.05) dt = 0.05;
+      this._dt = dt;
       this.time += dt;
       this.pollInput();
       this.update(dt);
@@ -817,21 +823,11 @@
       this.updateFx(dt);
     },
 
-    updateCameraY() {
-      const cockpit = this.view === 'cockpit';
-      const z = cockpit ? this.playerZ() : this.position;
-      const camSeg = Road.findSegment(this.track.segments, z);
-      const pct = (z % SEG) / SEG;
-      this.cameraY = U.lerp(camSeg.p1.world.y, camSeg.p2.world.y, pct) +
-        (cockpit ? CAMERA_HEIGHT * 0.55 : CAMERA_HEIGHT);
-    },
-
     updateDemo(dt) {
       this.position = U.increase(this.position, MAX_SPEED * 0.42 * dt, this.track.trackLength);
       this.playerX = Math.sin(this.time * 0.4) * 0.22;
       const seg = Road.findSegment(this.track.segments, this.playerZ());
       this.bgOffset += seg.curve * 0.42 * dt * 60;
-      this.updateCameraY();
       this.updateTraffic(dt);
       this.updateHazards(dt);
       global.AudioSys.setEngine(0.1, 0, 0.3, false, false);
@@ -850,8 +846,6 @@
         elNum.classList.add('pop');
         global.AudioSys.beep(n === 0);
       }
-      const seg = Road.findSegment(this.track.segments, this.playerZ());
-      this.updateCameraY();
       this.updateTraffic(dt);
       this.updateHazards(dt);
       const rev = this.in.gas ? 0.55 + 0.3 * Math.sin(this.time * 28) : 0.08;
@@ -891,15 +885,25 @@
       }
       this.speed = U.clamp(this.speed, 0, MAX_SPEED);
 
+      /* surface physics: grip scales steering, cap limits top speed,
+         drag bleeds speed, mud pulls the wheel, rough surfaces rattle */
+      const surf = Road.SURFACES[seg.surface] || Road.SURFACES.asphalt;
+      this.surf = surf;
+      this.braking = this.in.brake && this.speed > 100 && this.spinT <= 0;
+      const surfCap = MAX_SPEED * surf.cap;
+      if (this.speed > surfCap) this.speed += (surfCap - this.speed) * Math.min(1, dt * 2.5);
+      this.speed -= MAX_SPEED * surf.drag * dt;
+
       /* lateral */
       if (this.spinT <= 0) {
         const steer = (this.in.right ? 1 : 0) - (this.in.left ? 1 : 0);
         this.steerSmooth = U.lerp(this.steerSmooth, steer, Math.min(1, dt * 9));
         /* some steering authority even at low speed, full authority at pace */
-        const authority = 0.55 + 0.45 * Math.min(1, speedPct * 1.5);
+        const authority = (0.55 + 0.45 * Math.min(1, speedPct * 1.5)) * (0.45 + 0.55 * surf.grip);
         const dx = dt * STEER_RATE * authority;
         this.playerX += this.steerSmooth * dx;
-        this.playerX -= dx * speedPct * seg.curve * CENTRIFUGAL;
+        this.playerX -= dx * speedPct * seg.curve * CENTRIFUGAL * (1 + (1 - surf.grip) * 0.9);
+        if (surf.pull) this.playerX += Math.sin(this.position * 0.004 + this.time * 1.7) * surf.pull * dt * speedPct;
       } else {
         this.steerSmooth = U.lerp(this.steerSmooth, 0, Math.min(1, dt * 4));
       }
@@ -911,7 +915,6 @@
       if (newPos >= trackLength) { newPos -= trackLength; wrapped = true; }
       this.position = newPos;
       this.bgOffset += seg.curve * speedPct * dt * 60;
-      this.updateCameraY();
 
       /* checkpoints */
       this.checkCheckpoints();
@@ -955,7 +958,6 @@
       /* car rolls to a stop behind the results overlay */
       this.speed = Math.max(0, this.speed + DECEL * 3 * dt);
       this.position = U.increase(this.position, this.speed * dt, this.track.trackLength);
-      this.updateCameraY();
       this.updateTraffic(dt);
       if (this.shakeT > 0) this.shakeT -= dt;
       global.AudioSys.setEngine(this.speed / MAX_SPEED, 0, this.speed / MAX_SPEED, false, this.speed > 100);
@@ -1267,74 +1269,18 @@
 
     /* ------------------------------------------------------------- render */
     render() {
+      Render3D.frame(this, this._dt);
+
+      /* 2D overlay: particles, speed lines, vignette, popups, splats, gauge */
       const ctx = this.ctx, W = this.W, H = this.H;
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
-      let ox = 0, oy = 0;
-      if (this.shakeT > 0) {
-        const k = this.shakeMag * (this.shakeT / this.shakeDur);
-        ox = U.randRange(-k, k);
-        oy = U.randRange(-k, k);
-      }
+      ctx.clearRect(0, 0, W, H);
 
       const speedPct = this.speed / MAX_SPEED;
-      const spinP = this.spinT > 0 ? 1 - this.spinT / SPIN_TIME : 0;
-      const spinRot = this.spinT > 0 ? this.spinDir * Math.sin(spinP * Math.PI) * 0.65 : 0;
-      const offroad = Math.abs(this.playerX) > 1 && this.state === STATE.RACING;
-      const bounce = Math.sin(this.time * 26) * speedPct * 2.2 +
-        (offroad ? U.randRange(-2.5, 2.5) * speedPct : 0);
-      const braking = this.state === STATE.RACING && this.in.brake && this.speed > 100;
-      const cockpit = this.view === 'cockpit';
-      /* whole-view roll: car spin, plus tumbleweed wobble */
-      let roll = spinRot * (cockpit ? 0.55 : 1);
-      if (this.wobbleT > 0) roll += Math.sin(this.time * 22) * 0.05 * (this.wobbleT / 0.9);
-
-      ctx.save();
-      ctx.translate(ox, oy);
-      if (roll) {
-        ctx.translate(W / 2, H / 2);
-        ctx.rotate(roll);
-        ctx.translate(-W / 2, -H / 2);
-      }
-
-      Render.background(ctx, W, H, this.theme, this.spriteSet.bg, this.bgOffset);
-      Render.road(ctx, W, H, {
-        segments: this.track.segments,
-        position: cockpit ? this.playerZ() : this.position,
-        playerX: this.playerX,
-        cameraY: this.cameraY,
-        cameraDepth: CAMERA_DEPTH,
-        trackLength: this.track.trackLength,
-        theme: this.theme,
-        spriteSet: this.spriteSet,
-        carsBySeg: this._carsBySeg || new Map(),
-        weedsBySeg: this._hazardsBySeg(this.weeds, '_weedSeg'),
-        pedsBySeg: this._hazardsBySeg(this.peds, '_pedSeg'),
-        botsBySeg: this._hazardsBySeg(this.bots, '_botSeg'),
-        drawDistance: DRAW_DISTANCE,
-        fogDensity: FOG_DENSITY,
-      });
-
-      if (cockpit) {
-        Render.cockpit(ctx, W, H, {
-          steer: this.steerSmooth,
-          bounce: bounce * 0.5,
-          accent: this.theme.accent,
-        });
-      } else {
-        Render.player(ctx, W, H, {
-          canvas: global.Sprites.playerCanvas(braking),
-          lean: this.steerSmooth,
-          bounceY: bounce,
-          spin: spinRot,
-        });
-      }
-
       Render.particles(ctx, this.particles);
       Render.speedLines(ctx, W, H, speedPct > 0.72 ? (speedPct - 0.72) / 0.28 : 0, this.time);
       Render.vignette(ctx, W, H);
       Render.texts(ctx, this.texts);
-      ctx.restore();
 
       /* ketchup on the windshield — above the cockpit, unaffected by roll */
       Render.splats(ctx, this.splats, W, H);
@@ -1384,6 +1330,14 @@
         chip.textContent = '×' + this.combo + ' COMBO';
       } else {
         chip.classList.add('hidden');
+      }
+
+      const surfChip = $('surface-chip');
+      if (this.surf && this.surf.label && this.state === STATE.RACING) {
+        surfChip.classList.remove('hidden');
+        surfChip.textContent = this.surf.label;
+      } else {
+        surfChip.classList.add('hidden');
       }
 
       const pct = (this.position / this.track.trackLength) * 100;
