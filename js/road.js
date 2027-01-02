@@ -427,7 +427,9 @@
     let cx = 0, cz = 0, ch = 0;
     for (let j = 0; j < n; j++) {
       center[j] = { x: cx, y: segs[j].p1.world.y, z: cz, h: ch };
-      ch += segs[j].curve * 0.0032;
+      /* negative: curve+ must bend right on screen, matching the physics'
+         centrifugal sign and the player's steer-right = playerX+ */
+      ch -= segs[j].curve * 0.0032;
       cx += Math.sin(ch) * SEGMENT_LENGTH;
       cz += Math.cos(ch) * SEGMENT_LENGTH;
     }

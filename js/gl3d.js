@@ -36,7 +36,9 @@
     const a = C[i], b = C[i + 1];
     const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, zz = a.z + (b.z - a.z) * f;
     const h = a.h + (b.h - a.h) * f;
-    return { x: x + Math.cos(h) * lateral, y, z: zz - Math.sin(h) * lateral, h };
+    /* lateral+ maps to screen-right: the camera looks down +z, where world
+       +x is screen-left, so the right-hand offset is (-cos h, +sin h) */
+    return { x: x - Math.cos(h) * lateral, y, z: zz + Math.sin(h) * lateral, h };
   }
 
   function lambert(color, opts) {
@@ -1157,7 +1159,7 @@
     for (const ch of skyPivot.children) {
       if (ch.userData.baseX !== undefined) {
         const span = 210000;
-        let x = ch.userData.baseX - game.bgOffset * 55;
+        let x = ch.userData.baseX + game.bgOffset * 55;
         x = ((x + span / 2) % span + span) % span - span / 2;
         ch.position.x = x;
       }
