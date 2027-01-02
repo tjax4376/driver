@@ -110,9 +110,13 @@
         g.fillRect(40, 0, 26, 256); g.fillRect(78, 0, 26, 256);
         g.fillRect(152, 0, 26, 256); g.fillRect(190, 0, 26, 256);
         g.globalAlpha = 1;
-      } else if (type === 'gravel') {
-        g.fillStyle = '#7b7264'; g.fillRect(0, 0, 256, 256);
-        speckle(g, 2600, ['#8d8474', '#665e51', '#9a9182', '#57503f']);
+      } else if (type === 'sand') {
+        g.fillStyle = '#c2a06a'; g.fillRect(0, 0, 256, 256);
+        speckle(g, 2200, ['#d2b482', '#b2905a', '#dcc094', '#a8895a']);
+        g.globalAlpha = 0.12; g.fillStyle = '#8f7448';
+        g.fillRect(30, 0, 18, 256); g.fillRect(96, 0, 14, 256);
+        g.fillRect(170, 0, 20, 256); g.fillRect(224, 0, 12, 256);
+        g.globalAlpha = 1;
       } else if (type === 'mud') {
         g.fillStyle = '#54402d'; g.fillRect(0, 0, 256, 256);
         speckle(g, 1400, ['#63503a', '#42311f', '#6d5a41']);
@@ -706,7 +710,11 @@
         pos.push(x1, a.y, z1, x2, a.y, z2, x3, b.y, z3, x4, b.y, z4);
         uv.push(0, v, 1, v, 0, v + 0.35, 1, v + 0.35);
         const seg = track.segments[i];
-        const base = seg.tint || seg.color.road;
+        /* patch surfaces carry their own texture color; the theme road tint
+           multiplied over it greys snow/sand/mud out */
+        const base = run.surface === 'asphalt'
+          ? (seg.tint || seg.color.road)
+          : (seg.tint || '#ffffff');
         c.set(base);
         for (let k = 0; k < 4; k++) col.push(c.r, c.g, c.b);
         const o = (i - run.start) * 4;
@@ -939,13 +947,14 @@
   }
 
   function spawnSpray(game, dt) {
-    const surf = game.surf || Road.SURFACES.asphalt;
     const offroad = Math.abs(game.playerX) > 1.02;
     const speedPct = game.speed / MAX_SPEED;
-    if (game.speed < 900 || (!surf.spray && !offroad)) return;
-    const rate = (surf.spray ? 46 : 70) * speedPct;
+    /* on-surface kick-up is the 2D per-material wheel spray in game.js;
+       this 3D point cloud is off-road dust only */
+    if (game.speed < 900 || !offroad) return;
+    const rate = 70 * speedPct;
     spray.acc += rate * dt;
-    const hex = offroad ? '#8a7458' : surf.spray;
+    const hex = '#8a7458';
     const c = new T.Color(hex);
     const colAttr = spray.pts.geometry.attributes.color;
     const posAttr = spray.pts.geometry.attributes.position;
@@ -1079,14 +1088,12 @@
     tmpV.set(lookP.x, lookP.y + camH * 0.55, lookP.z);
     camera.lookAt(tmpV);
 
-    /* spin + tumbleweed wobble roll, impacts shake, surface rattle */
+    /* spin + tumbleweed wobble roll, impacts shake */
     const spinP = game.spinT > 0 ? 1 - game.spinT / 0.9 : 0;
     const spinRot = game.spinT > 0 ? game.spinDir * Math.sin(spinP * Math.PI) * 0.65 : 0;
     let roll = spinRot * (cockpitView ? 0.55 : 1);
     if (game.wobbleT > 0) roll += Math.sin(game.time * 22) * 0.05 * (game.wobbleT / 0.9);
-    const shakeK = game.shakeT > 0 ? game.shakeMag * (game.shakeT / game.shakeDur) : 0;
-    const rattle = surf.shake * speedPct * 5;
-    const jitter = shakeK + rattle;
+    const jitter = game.shakeT > 0 ? game.shakeMag * (game.shakeT / game.shakeDur) : 0;
     if (jitter > 0) {
       camera.position.x += U.randRange(-jitter, jitter) * 3;
       camera.position.y += U.randRange(-jitter, jitter) * 2;

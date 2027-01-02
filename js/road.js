@@ -50,13 +50,12 @@
   const LANES_X = [-0.62, 0, 0.62]; /* lane centers in road-half-width units */
 
   /* Road surface types. grip scales steering authority, cap limits top speed,
-     drag bleeds speed continuously, pull is rut torque (mud), shake is the
-     constant camera rattle, spray is the wheel-spray particle tint. */
+     drag bleeds speed continuously (scaled by speed), pull is rut torque. */
   const SURFACES = {
-    asphalt: { grip: 1.00, cap: 1.00, drag: 0.00, pull: 0.00, shake: 0.0, spray: null,        label: '' },
-    snow:    { grip: 0.62, cap: 0.78, drag: 0.10, pull: 0.00, shake: 2.0, spray: '#eaf6ff',   label: 'SNOW' },
-    gravel:  { grip: 0.80, cap: 0.86, drag: 0.16, pull: 0.05, shake: 3.5, spray: '#b09a6a',   label: 'GRAVEL' },
-    mud:     { grip: 0.50, cap: 0.62, drag: 0.30, pull: 0.22, shake: 4.5, spray: '#6a4a32',   label: 'MUD' },
+    asphalt: { grip: 1.00, cap: 1.00, drag: 0.00, pull: 0.00, label: '' },
+    sand:    { grip: 0.78, cap: 0.84, drag: 0.14, pull: 0.04, label: 'SAND' },
+    snow:    { grip: 0.62, cap: 0.78, drag: 0.10, pull: 0.00, label: 'SNOW' },
+    mud:     { grip: 0.50, cap: 0.62, drag: 0.30, pull: 0.22, label: 'MUD' },
   };
 
   /* ---------------------------------------------------------------- themes */
@@ -160,7 +159,8 @@
       timeBonus: 25,
       traffic: { count: 12, speed: [0.38, 0.58] },
       hazards: { weeds: 7 },
-      surfaceZones: [[0.30, 0.38, 'gravel'], [0.62, 0.68, 'mud'], [0.86, 0.92, 'gravel']],
+      /* one patch material per track: coast sand, desert sand, snow, mud */
+      surfaceZones: [[0.30, 0.38, 'sand'], [0.62, 0.70, 'sand'], [0.86, 0.92, 'sand']],
       theme: THEMES.coast,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -186,7 +186,7 @@
       timeBonus: 22,
       traffic: { count: 16, speed: [0.45, 0.65] },
       hazards: { peds: 5 },
-      surfaceZones: [[0.22, 0.32, 'gravel'], [0.48, 0.55, 'mud'], [0.70, 0.80, 'gravel']],
+      surfaceZones: [[0.22, 0.32, 'sand'], [0.48, 0.57, 'sand'], [0.70, 0.80, 'sand']],
       theme: THEMES.canyon,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -245,7 +245,7 @@
       timeBonus: 18,
       traffic: { count: 18, speed: [0.50, 0.70] },
       hazards: { weeds: 5, bots: 5 },
-      surfaceZones: [[0.16, 0.52, 'snow'], [0.52, 0.60, 'gravel'], [0.60, 0.84, 'snow'], [0.84, 0.92, 'gravel']],
+      surfaceZones: [[0.16, 0.52, 'snow'], [0.60, 0.84, 'snow']],
       theme: THEMES.frost,
       layout(api) {
         const { addStraight, addCurve, addSCurves, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;
@@ -272,7 +272,7 @@
       timeBonus: 16,
       traffic: { count: 22, speed: [0.55, 0.75] },
       hazards: { weeds: 4, peds: 4, bots: 7 },
-      surfaceZones: [[0.25, 0.35, 'gravel'], [0.45, 0.52, 'mud'], [0.65, 0.72, 'gravel'], [0.80, 0.88, 'mud']],
+      surfaceZones: [[0.25, 0.35, 'mud'], [0.45, 0.52, 'mud'], [0.65, 0.72, 'mud'], [0.80, 0.88, 'mud']],
       theme: THEMES.inferno,
       layout(api) {
         const { addStraight, addCurve, addHills, addChicane, addLowRollingHills, addDownhillToEnd, LENS: L, CURVE: C } = api;

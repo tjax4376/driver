@@ -105,16 +105,31 @@
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       const a = Math.max(0, p.life / p.maxLife);
-      ctx.globalAlpha = p.kind === 'smoke' ? a * 0.45 : a;
       ctx.fillStyle = p.color;
       if (p.kind === 'spark') {
+        ctx.globalAlpha = a;
         ctx.strokeStyle = p.color;
         ctx.lineWidth = p.size;
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
         ctx.stroke();
+      } else if (p.kind === 'dust') {
+        /* soft growing puff that fades out */
+        ctx.globalAlpha = a * 0.38;
+        const s = p.size * (1 + (1 - a) * 2.0);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'chunk') {
+        ctx.globalAlpha = a;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot || 0);
+        ctx.fillRect(-p.size, -p.size * 0.7, p.size * 2, p.size * 1.4);
+        ctx.restore();
       } else {
+        ctx.globalAlpha = p.kind === 'smoke' ? a * 0.45 : a;
         const s = p.kind === 'smoke' ? p.size * (2.2 - a * 1.2) : p.size;
         ctx.beginPath();
         ctx.arc(p.x, p.y, s, 0, Math.PI * 2);

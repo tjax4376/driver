@@ -899,6 +899,7 @@
          on mud patches (e.g. the canyon crown) while the clock ran out */
       this.speed -= MAX_SPEED * surf.drag * dt * U.clamp(this.speed / (MAX_SPEED * 0.3), 0, 1);
       this.speed = U.clamp(this.speed, 0, MAX_SPEED);
+      this.spawnSurfaceFx(dt, seg.surface);
 
       /* lateral */
       if (this.spinT <= 0) {
@@ -1221,6 +1222,46 @@
       });
     },
 
+    /* wheel kick-up per patch material: sand dust cloud, snow spray, mud chunks */
+    spawnSurfaceFx(dt, surfKey) {
+      const rate = { sand: 26, snow: 34, mud: 22 }[surfKey];
+      if (!rate || this.speed < 800 || this.spinT > 0) return;
+      this._fxAcc = (this._fxAcc || 0) + dt * rate * (0.35 + 0.65 * Math.min(1, this.speed / MAX_SPEED));
+      while (this._fxAcc >= 1) {
+        this._fxAcc -= 1;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        /* cockpit: the car rear is behind the camera, so kick-up whips past
+           the screen edges; chase: it trails the rear wheels */
+        const cock = this.view === 'cockpit';
+        const x = cock
+          ? this.W * (side < 0 ? 0.16 : 0.84) + U.randRange(-10, 10)
+          : this.W / 2 + side * this.W * 0.10 + U.randRange(-6, 6);
+        const y = (cock ? this.H * 0.97 : this.H * 0.93) + U.randRange(-4, 4);
+        if (surfKey === 'sand') {
+          const life = U.randRange(0.5, 0.9);
+          this.particles.push({
+            kind: 'dust', color: '#c8a870', x, y,
+            vx: U.randRange(-60, 60) + side * 30, vy: U.randRange(-80, -20), g: -30,
+            life, maxLife: life, size: U.randRange(4, 8),
+          });
+        } else if (surfKey === 'snow') {
+          const life = U.randRange(0.3, 0.55);
+          this.particles.push({
+            kind: 'dot', color: '#eef6ff', x, y,
+            vx: U.randRange(-300, 300), vy: U.randRange(120, 420), g: 600,
+            life, maxLife: life, size: U.randRange(2, 4),
+          });
+        } else {
+          const life = U.randRange(0.5, 0.8);
+          this.particles.push({
+            kind: 'chunk', color: U.randChoice(['#6a4a32', '#54402d', '#7a5a3e']), x, y,
+            vx: U.randRange(-220, 220), vy: U.randRange(-320, -80), g: 980,
+            vr: U.randRange(-9, 9), life, maxLife: life, size: U.randRange(2.5, 5),
+          });
+        }
+      }
+    },
+
     spawnDust(count) {
       const n = count || 2;
       const dirt = this.theme.id === 'city' ? '#8a8fa3' : '#b09a6a';
@@ -1258,6 +1299,7 @@
         p.vy += (p.g || 0) * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
+        if (p.vr) p.rot = (p.rot || 0) + p.vr * dt;
         this.particles[w++] = p;
       }
       this.particles.length = w;
