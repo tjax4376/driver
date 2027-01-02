@@ -894,7 +894,11 @@
       this.braking = this.in.brake && this.speed > 100 && this.spinT <= 0;
       const surfCap = MAX_SPEED * surf.cap;
       if (this.speed > surfCap) this.speed += (surfCap - this.speed) * Math.min(1, dt * 2.5);
-      this.speed -= MAX_SPEED * surf.drag * dt;
+      /* drag scales with speed: a constant force bigger than throttle accel
+         (mud 0.30 vs 0.20) pushed the car into reverse and pinned it stuck
+         on mud patches (e.g. the canyon crown) while the clock ran out */
+      this.speed -= MAX_SPEED * surf.drag * dt * U.clamp(this.speed / (MAX_SPEED * 0.3), 0, 1);
+      this.speed = U.clamp(this.speed, 0, MAX_SPEED);
 
       /* lateral */
       if (this.spinT <= 0) {
